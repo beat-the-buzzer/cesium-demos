@@ -77,16 +77,16 @@ onMounted(() => {
   let proUrl = import.meta.env.DEV ? '' : '/cesium-demos'
 
   // 天空盒
-  currentViewer.scene.skyBox = new Cesium.SkyBox({
-    sources: {
-      positiveX: `${proUrl}/skybox/px.jpg`,
-      negativeX: `${proUrl}/skybox/nx.jpg`,
-      positiveY: `${proUrl}/skybox/py.jpg`,
-      negativeY: `${proUrl}/skybox/ny.jpg`,
-      positiveZ: `${proUrl}/skybox/nz.jpg`,
-      negativeZ: `${proUrl}/skybox/pz.jpg`,
-    },
-  });
+  // currentViewer.scene.skyBox = new Cesium.SkyBox({
+  //   sources: {
+  //     positiveX: `${proUrl}/skybox/px.jpg`,
+  //     negativeX: `${proUrl}/skybox/nx.jpg`,
+  //     positiveY: `${proUrl}/skybox/py.jpg`,
+  //     negativeY: `${proUrl}/skybox/ny.jpg`,
+  //     positiveZ: `${proUrl}/skybox/nz.jpg`,
+  //     negativeZ: `${proUrl}/skybox/pz.jpg`,
+  //   },
+  // });
 
   // ========== 点击添加点标记 ==========
   clickHandler = new Cesium.ScreenSpaceEventHandler(currentViewer.scene.canvas);
