@@ -11,8 +11,19 @@
         <div class="section-title">轨道参数（由 TLE 解析）</div>
         <div class="info-row"><span>周期</span><span class="val">{{ periodMin.toFixed(1) }} min</span></div>
         <div class="info-row"><span>倾角</span><span class="val">{{ inclinationDeg.toFixed(2) }}°</span></div>
-        <div class="info-row"><span>轨道高度</span><span class="val">{{ altitudeKm.toFixed(0) }} km</span></div>
         <div class="info-row"><span>轨迹坐标系</span><span class="val">惯性系 ECI</span></div>
+      </div>
+
+      <!-- TLE 原始根数 -->
+      <div class="section">
+        <div class="section-title">TLE 轨道根数</div>
+        <div class="info-row"><span>Epoch (JD)</span><span class="val">{{ issSatrec.jdsatepoch.toFixed(5) }}</span></div>
+        <div class="info-row"><span>Epoch UTC</span><span class="val small">{{ formattedEpochDate }}</span></div>
+        <div class="info-row"><span>偏心率 e</span><span class="val">{{ issSatrec.ecco.toFixed(6) }}</span></div>
+        <div class="info-row"><span>升交点赤经 Ω</span><span class="val">{{ nodeoDeg.toFixed(2) }}°</span></div>
+        <div class="info-row"><span>近地点幅角 ω</span><span class="val">{{ argpoDeg.toFixed(2) }}°</span></div>
+        <div class="info-row"><span>平近点角 M</span><span class="val">{{ moDeg.toFixed(2) }}°</span></div>
+        <div class="info-row"><span>B* 阻力系数</span><span class="val">{{ bstarStr }}</span></div>
       </div>
 
       <!-- 时间控制 -->
@@ -87,7 +98,7 @@ const issColor = Cesium.Color.fromCssColorString('#63b3ff');
 
 // ============ 参数 ============
 const timePlaying = ref(true);
-const timeScale = ref(500); // 1x = 实际时间，500x = 加速
+const timeScale = ref(50); // 1x = 实际时间，50x = 加速
 const simOffsetMs = ref(0); // 模拟时间与真实时间的偏移（毫秒）
 const lastRealTime = ref(0);
 const orbitSamples = ref(180);
@@ -103,7 +114,17 @@ let fpsSampleAt = 0;
 let issEntity: Cesium.Entity | undefined;
 let trackEntity: Cesium.Entity | undefined;
 
-const { periodMin, inclinationDeg, altitudeKm } = computeSatelliteParams(issSatrec);
+const { periodMin, inclinationDeg } = computeSatelliteParams(issSatrec);
+
+// TLE 原始根数的格式化展示值
+const formattedEpochDate = (() => {
+  const epochDate = new Date((issSatrec.jdsatepoch - 2444244.5) * 86400000);
+  return epochDate.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+})();
+const nodeoDeg = Cesium.Math.toDegrees(issSatrec.nodeo);
+const argpoDeg = Cesium.Math.toDegrees(issSatrec.argpo);
+const moDeg = Cesium.Math.toDegrees(issSatrec.mo);
+const bstarStr = issSatrec.bstar.toExponential(5);
 
 const formattedSimTime = computed(() => {
   const t = new Date(Date.now() + simOffsetMs.value);
@@ -134,23 +155,9 @@ function eciKmToFixed(eci: satellite.EciVec3<number>, gmst: number): Cesium.Cart
 }
 
 function computeSatelliteParams(satrec: satellite.SatRec) {
-  // 周期 T = 2π / n (rad/min) → 分钟
-  const period = (2 * Math.PI) / satrec.no;
-  const inclination = Cesium.Math.toDegrees(satrec.inclo);
-  // 轨道高度：propagate 到 satrec 初始 epoch + 1 分钟，转 geodetic 取高度
-  let altitude = 400;
-  try {
-    const sampleDate = new Date((satrec.jdsatepoch - 2444244.5) * 86400000 + 60000);
-    const pv = satellite.propagate(satrec, sampleDate);
-    if (pv && pv.position) {
-      const gmst = satellite.gstime(sampleDate);
-      const gd = satellite.eciToGeodetic(pv.position as satellite.EciVec3<number>, gmst);
-      altitude = gd.height;
-    }
-  } catch {
-    /* ignore */
-  }
-  return { periodMin: period, inclinationDeg: inclination, altitudeKm: altitude };
+  const periodMin = (2 * Math.PI) / satrec.no; // T = 2π / n (rad/min) → 分钟
+  const inclinationDeg = Cesium.Math.toDegrees(satrec.inclo); // satrec 给 rad，面板要 deg
+  return { periodMin, inclinationDeg };
 }
 
 // ============ 轨道计算 ============
@@ -238,7 +245,6 @@ function buildIssEntities(v: Cesium.Viewer) {
   });
 
   if (showGroundTrack.value) attachGroundTrack(v);
-  focusIss(v);
 }
 
 function attachGroundTrack(v: Cesium.Viewer) {
@@ -250,16 +256,6 @@ function attachGroundTrack(v: Cesium.Viewer) {
       material: issColor.withAlpha(0.45),
       clampToGround: true,
     },
-  });
-}
-
-function focusIss(v: Cesium.Viewer) {
-  const points = computeOrbitPoints();
-  if (points.length === 0) return;
-  const bs = Cesium.BoundingSphere.fromPoints(points);
-  v.camera.flyToBoundingSphere(bs, {
-    duration: 1.2,
-    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-55), bs.radius * 1.1),
   });
 }
 
@@ -326,6 +322,20 @@ onMounted(() => {
   (v.cesiumWidget.creditContainer as HTMLElement).style.display = 'none';
   v.scene.debugShowFramesPerSecond = true;
 
+  // 全局视角：从北极点正上方俯视整个地球
+  // 不能让相机精确落在 Z 轴上（x=0,y=0），否则 DepthPlane.computeDepthQuad
+  // 内部 cross(UNIT_Z, cameraPosition) = (0,0,0) 零向量，normalize 后 NaN。
+  // 所以把 x 偏移 1 米绕开奇异性，视觉上几乎看不出差别。
+  // const earthRadius = Cesium.Ellipsoid.WGS84.maximumRadius;
+  // const camPos = Cesium.Cartesian3.fromElements(1, 0, earthRadius * 1.5);
+  // v.camera.setView({
+  //   destination: camPos,
+  //   orientation: {
+  //     direction: Cesium.Cartesian3.fromElements(-1, 0, -earthRadius * 1.5),
+  //     up: Cesium.Cartesian3.fromElements(0, 1, 0),
+  //   },
+  // });
+
   buildIssEntities(v);
 
   // 启动主循环
@@ -362,8 +372,8 @@ onBeforeUnmount(() => {
   left: 12px;
   width: 300px;
   padding: 14px 16px;
-  border-radius: 10px;
   border: 1px solid rgb(120 160 220 / 25%);
+  border-radius: 10px;
   background: rgb(18 22 32 / 93%);
   box-shadow: 0 4px 20px rgb(0 0 0 / 45%);
   color: #e8edf5;
@@ -403,6 +413,10 @@ onBeforeUnmount(() => {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
 }
 
+.info-row .val.small {
+  font-size: 10px;
+}
+
 .btn-row {
   display: flex;
   gap: 6px;
@@ -411,23 +425,23 @@ onBeforeUnmount(() => {
 .btn {
   flex: 1;
   padding: 7px 10px;
-  border-radius: 6px;
+  transition: all 0.2s;
   border: 1px solid rgb(120 160 220 / 40%);
+  border-radius: 6px;
   background: rgb(60 150 255 / 40%);
   color: #e8edf5;
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.2s;
 }
 
 .btn:hover {
-  background: rgb(80 170 255 / 60%);
   border-color: rgb(150 200 255 / 70%);
+  background: rgb(80 170 255 / 60%);
 }
 
 .btn.ghost {
-  background: rgb(80 120 180 / 25%);
   border-color: rgb(120 160 220 / 40%);
+  background: rgb(80 120 180 / 25%);
 }
 
 .btn.ghost:hover {
@@ -459,9 +473,9 @@ input[type='range'] {
 .time-display {
   margin-top: 6px;
   padding: 6px 8px;
+  border: 1px dashed rgb(120 160 220 / 30%);
   border-radius: 6px;
   background: rgb(255 255 255 / 5%);
-  border: 1px dashed rgb(120 160 220 / 30%);
 }
 
 .time-label {
@@ -491,21 +505,21 @@ input[type='range'] {
 }
 
 .topbar {
+  display: flex;
   position: absolute;
   z-index: 5;
   top: 12px;
   right: 12px;
-  display: flex;
   align-items: center;
-  gap: 14px;
   padding: 6px 14px;
-  border-radius: 20px;
   border: 1px solid rgb(120 160 220 / 25%);
+  border-radius: 20px;
   background: rgb(18 22 32 / 85%);
   box-shadow: 0 2px 10px rgb(0 0 0 / 30%);
   color: #e8edf5;
   font-family: 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
+  gap: 14px;
 }
 
 .fps-label {
