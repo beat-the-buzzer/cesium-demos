@@ -100,6 +100,22 @@ const cesuim: AppRouteModule = {
             title: '性能面板',
           },
         },
+        {
+          path: 'cs',
+          name: 'Cs',
+          component: () => import('@/views/cesium/app/cs.vue'),
+          meta: {
+            title: 'cs第一人称视角',
+          },
+        },
+        {
+          path: 'tle',
+          name: 'Tle',
+          component: () => import('@/views/cesium/app/tle.vue'),
+          meta: {
+            title: 'tle',
+          },
+        },
     
       ],
     },
