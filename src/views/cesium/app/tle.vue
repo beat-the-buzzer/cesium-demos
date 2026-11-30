@@ -104,7 +104,7 @@ const lastRealTime = ref(0);
 const orbitSamples = ref(180);
 const orbitPeriods = ref(1.0);
 const showLabels = ref(true);
-const showGroundTrack = ref(true);
+const showGroundTrack = ref(false);
 
 const fps = ref(0);
 let rafId = 0;
@@ -219,13 +219,12 @@ function buildIssEntities(v: Cesium.Viewer) {
     },
     label: {
       text: ISS_NAME,
-      font: '11px "SF Mono", Menlo, monospace',
+      font: '12px "SF Mono", Menlo, monospace',
       fillColor: Cesium.Color.WHITE,
       outlineColor: Cesium.Color.BLACK,
       outlineWidth: 2,
       style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      pixelOffset: new Cesium.Cartesian2(0, -16),
-      translucencyByDistance: new Cesium.NearFarScalar(150000, 1.0, 20000000, 0.0),
+      pixelOffset: new Cesium.Cartesian2(0, -18),
       show: showLabels.value,
     },
   });
@@ -235,11 +234,8 @@ function buildIssEntities(v: Cesium.Viewer) {
     id: 'iss-orbit',
     polyline: {
       positions: new Cesium.CallbackProperty(() => computeOrbitPoints(), false) as unknown as Cesium.Property,
-      width: 2,
-      material: new Cesium.PolylineGlowMaterialProperty({
-        glowPower: 0.25,
-        color: issColor,
-      }),
+      width: 1,
+      material: Cesium.Color.WHITE.withAlpha(0.35),
       clampToGround: false,
     },
   });
@@ -252,7 +248,7 @@ function attachGroundTrack(v: Cesium.Viewer) {
     id: 'iss-track',
     polyline: {
       positions: new Cesium.CallbackProperty(() => computeGroundTrackPoints(), false) as unknown as Cesium.Property,
-      width: 1.5,
+      width: 1,
       material: issColor.withAlpha(0.45),
       clampToGround: true,
     },

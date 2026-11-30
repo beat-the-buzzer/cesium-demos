@@ -4,15 +4,15 @@ import { getParentLayout, LAYOUT } from '@/router/constant';
 import { RoleEnum } from '@/enums/roleEnum';
 import { t } from '@/hooks/web/useI18n';
 
-const cesuim: AppRouteModule = {
-  path: '/cesuim',
-  name: 'Cesuim',
+const cesium: AppRouteModule = {
+  path: '/cesium',
+  name: 'cesium',
   component: LAYOUT,
-  redirect: '/cesuim/basic/page',
+  redirect: '/cesium/basic/page',
   meta: {
     orderNo: 1,
     icon: 'ion:key-outline',
-    title: 'cesuim',
+    title: 'cesium',
   },
 
   children: [
@@ -122,4 +122,4 @@ const cesuim: AppRouteModule = {
   ],
 };
 
-export default cesuim;
+export default cesium;
