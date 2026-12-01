@@ -43,38 +43,35 @@ ISS (ZARYA)
 
 **注意**：`twoline2satrec` 只做**解析**，不做任何传播或轨道计算。它会根据 `no` 和 `bstar` 自动选择 SGP4 / SDP4 模式，并按 TLE 规范还原 B* 的符号位+5 位尾数+2 位指数。**本 Demo 不在这一层重写动力学**（参见失败经验 1578535）。
 
-### 第 2 步：计算轨道参数（仅用于面板展示）
+### 第 2 步：计算轨道参数 + TLE 原始根数（用于面板展示）
+
+轨道参数函数只做**两次直接读/算**，不调用 `propagate`：
 
 ```ts
 function computeSatelliteParams(satrec: satellite.SatRec) {
-  const periodMin = (2 * Math.PI) / satrec.no;        // 从 satrec 直接算，无需 propagate
-  const inclinationDeg = Cesium.Math.toDegrees(satrec.inclo); // satrec 直接给
+  const periodMin = (2 * Math.PI) / satrec.no;        // 开普勒第三定律，T = 2π/n
+  const inclinationDeg = Cesium.Math.toDegrees(satrec.inclo); // satrec 直接给，弧度→度
   return { periodMin, inclinationDeg };
 }
 ```
 
-#### 两个返回值分别是什么
+面板另外还直接读了几个 `issSatrec` 原始字段，用于展示 TLE 根数本身，**也不需要 propagate**：
 
-| 值 | 来源 | 公式 | 物理意义 |
-| --- | --- | --- | --- |
-| `periodMin` | `satrec.no` 平均运动（rad/min） | `2π / n` | 卫星绕地球完整一圈的时长（开普勒第三定律） |
-| `inclinationDeg` | `satrec.inclo` 轨道倾角（弧度） | `toDegrees(inclo)` | 轨道平面与赤道面之间的夹角 |
+| 字段 | 面板显示 | 格式化方式 |
+| --- | --- | --- |
+| `jdsatepoch` | Epoch (JD) | `.toFixed(5)` 保留原始儒略日 |
+| `jdsatepoch` | Epoch UTC | 再转 JS Date → `YYYY-MM-DD HH:mm:ss UTC` |
+| `ecco` | 偏心率 e | `.toFixed(6)` |
+| `nodeo` | 升交点赤经 Ω | 弧度 → 度 `.toFixed(2)` |
+| `argpo` | 近地点幅角 ω | 弧度 → 度 `.toFixed(2)` |
+| `mo` | 平近点角 M | 弧度 → 度 `.toFixed(2)` |
+| `bstar` | B\* 阻力系数 | `.toExponential(5)` 科学计数法 |
 
-两者**都从 satrec 字段直接读/算**，不调用 `propagate`，代价几乎为零。
+三个角度量（nodeo、argpo、mo）satrec 里都是弧度，统一用 `Cesium.Math.toDegrees` 转度。B\* 用科学计数法是因为 TLE 规范里它本来就带定宽指数。
 
-**周期 `periodMin = 2π / no`**
+#### 为什么没有轨道高度？
 
-`no` 就是 TLE Line 2 第 53–63 列的"平均运动 n"，单位 rad/min。开普勒第三定律给出圆轨道情况下 n 和半长轴 a 的关系：
-
-$$n = \sqrt{\frac{\mu}{a^3}} \quad \Rightarrow \quad T = \frac{2\pi}{n}$$
-
-因为 `no` 本身就是周期的倒数形式，周期可以直接代数算出来。ISS 的 `no ≈ 0.0676 rad/min`，对应 `T ≈ 92.9 min`。
-
-**倾角 `inclinationDeg = toDegrees(inclo)`**
-
-`inclo` 就是 TLE Line 2 第 09–16 列解析出来的轨道倾角（弧度），范围 `[0°, 180°]`，TLE 里直接给，只是从弧度转成角度方便面板显示。ISS 的倾角 ≈ 51.64°。
-
-> **为什么没有轨道高度？** TLE 存的是六个轨道根数（a、e、i、Ω、ω、M），半长轴 a 藏在 `no` 里可反推，但地球是椭球（赤道半径 6378 km、极半径 6357 km）没有唯一"地球半径"可用，而且 SGP4 会对 a 做短期摄动修正。所以轨道高度如果要显示，最稳的做法是"传播一个样本点 → ECI→geodetic → `gd.height`"。本 Demo 面板不展示高度，所以连这段 propagate 也省了。
+TLE 存的是六个轨道根数（a、e、i、Ω、ω、M），半长轴 a 藏在 `no` 里可反推，但地球是椭球（赤道半径 6378 km、极半径 6357 km）没有唯一"地球半径"可用，而且 SGP4 会对 a 做短期摄动修正。所以轨道高度如果要显示，最稳的做法是"传播一个样本点 → ECI→geodetic → `gd.height`"。本 Demo 面板不展示高度，所以连这段 propagate 也省了。
 
 ### 第 3 步：时间推进
 
@@ -92,7 +89,7 @@ function currentSimDate(): Date {
 ```
 
 - 用一个 `simOffsetMs` 相对真实时钟的偏移表达"模拟时间"。
-- `timeScale = 500` 意味着模拟时间流速是真实时间的 500×；`dt * (scale - 1)` 把"真实经过的时间"乘倍率累加到偏移上。
+- `timeScale = 50` 意味着模拟时间流速是真实时间的 50×；`dt * (scale - 1)` 把"真实经过的时间"乘倍率累加到偏移上。
 - 暂停 = 把 `timePlaying` 置 false，`simOffsetMs` 就不再推进。
 
 ### 第 4 步：轨道传播（ECI 位置）
@@ -179,8 +176,14 @@ viewer.entities.add({
     const pv = satellite.propagate(issSatrec, date);
     return eciKmToFixed(pv.position, gmst);   // ← 用与轨迹同一个 gmst，保证卫星落在轨迹上
   }, false),
-  point: { pixelSize: 9, color: issColor, ... },
-  label: { text: ISS_NAME, ... },
+  point: { pixelSize: 9, color: issColor, outlineColor: Cesium.Color.WHITE },
+  label: {
+    text: ISS_NAME,
+    font: '12px "SF Mono", Menlo, monospace',
+    translucencyByDistance 已删除（见下文反模式）,
+    show: showLabels.value,
+    ...
+  },
 });
 
 // 轨道线（每帧 CallbackProperty 重算整条）
@@ -188,21 +191,34 @@ viewer.entities.add({
   id: 'iss-orbit',
   polyline: {
     positions: new Cesium.CallbackProperty(() => computeOrbitPoints(), false),
-    width: 2,
-    material: new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.25, color: issColor }),
+    width: 1,
+    material: Cesium.Color.WHITE.withAlpha(0.35),   // 半透明让视觉变轻，WebGL lineWidth 最低 1px
   },
 });
 
-// 地面轨迹（可选，clampToGround: true）
+// 地面轨迹（可选，clampToGround + GEODESIC 大地线插值）
 viewer.entities.add({
   id: 'iss-track',
   polyline: {
     positions: new Cesium.CallbackProperty(() => computeGroundTrackPoints(), false),
-    clampToGround: true,
+    width: 1,
     material: issColor.withAlpha(0.45),
+    clampToGround: true,
+    arcType: Cesium.ArcType.GEODESIC,   // 贴地后用大地线插值，Cesium 自动细分
   },
 });
 ```
+
+**标签透明度反模式**：之前加了 `translucencyByDistance: NearFarScalar(150km, 1.0, 20000km, 0.0)`，意图是"拉远镜头时淡出"。但全局视角相机在 ~9600 km 高空，相机-卫星距离落在淡出区间中间（插值到 alpha ≈ 0.5），叠在地球背景上几乎看不见。**标签不需要距离淡出**，直接删除属性。
+
+**轨道平滑度的两个层次**：
+
+1. **轨道线（离地面 400 km）**：`ArcType` 只能是 `NONE`（直线段），GEODESIC 在高空会画穿地球。所以平滑度完全靠**采样密度**——默认 `orbitSamples = 720`，每条轨道 721 个采样点，每段弦长 ≈ 59 km（之前 180 点时是 237 km，近距离能看出折角）。滑块范围 `[120, 1440]` 允许用户按需加密。
+2. **地面轨迹（贴地高度 0）**：显式声明 `arcType: GEODESIC`，Cesium 渲染时会自动在每对顶点之间插入足够的大地线细分点，即使采样 360 也足够平滑。GEODESIC 的物理意义是"地球表面两点间的最短路径"，刚好匹配星下点轨迹的实际含义。
+
+**为什么轨道线不能用 GEODESIC？** 因为 Cesium 的大地线插值走的是 WGS84 椭球面上的测地线算法，两点之间一定在椭球面上画——400 km 高的轨道点插进去会穿地。只有 `clampToGround: true` 的贴地线才能安全用 GEODESIC。
+
+**轨道线的"最细"问题**：WebGL `gl.lineWidth` 在所有主流浏览器上都硬 clamp 到 ≥ 1px，Cesium 的 `PolylineGraphics.width` 走的就是这条底层管线，所以写 `width: 0.5` 也会被驱动层退回 1。想让线"看起来更细"只能换视觉：低 alpha（本 Demo 用 0.35）、虚线 PolylineDashMaterial、或者用 Primitive 层的 `BufferPolylineCollection` + `widthUnits: "meters"`（世界空间宽度，近粗远细，但全局视角下会变极细）。
 
 **为什么用 `CallbackProperty`？** 因为 `polyline.positions` 是 `Property` 类型，`CallbackProperty` 会在每一帧 Cesium 渲染前回调取值，从而让轨道和卫星随模拟时间自动更新，不需要手动改 `positions`。类型上需要 `as unknown as Cesium.Property` 做双重断言，因为 Cesium 1.147.0 的类型定义把 `CallbackProperty` 声明为独立类。
 

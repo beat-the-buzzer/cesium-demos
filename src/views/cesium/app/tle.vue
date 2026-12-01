@@ -51,7 +51,7 @@
         <div class="section-title">轨道显示</div>
         <div class="slider-row">
           <div class="slider-label">采样点数 <span class="val">{{ orbitSamples }}</span></div>
-          <input v-model.number="orbitSamples" type="range" min="60" max="360" step="10" />
+          <input v-model.number="orbitSamples" type="range" min="120" max="1440" step="30" />
         </div>
         <div class="slider-row">
           <div class="slider-label">轨道长度（周期） <span class="val">{{ orbitPeriods.toFixed(1) }} T</span></div>
@@ -101,7 +101,7 @@ const timePlaying = ref(true);
 const timeScale = ref(50); // 1x = 实际时间，50x = 加速
 const simOffsetMs = ref(0); // 模拟时间与真实时间的偏移（毫秒）
 const lastRealTime = ref(0);
-const orbitSamples = ref(180);
+const orbitSamples = ref(720);
 const orbitPeriods = ref(1.0);
 const showLabels = ref(true);
 const showGroundTrack = ref(false);
@@ -137,6 +137,7 @@ function getViewer(): Cesium.Viewer {
   return viewer.value;
 }
 
+// 获取当前模拟时刻
 function currentSimDate(): Date {
   return new Date(Date.now() + simOffsetMs.value);
 }
@@ -149,9 +150,9 @@ function currentSimDate(): Date {
  * 若每个采样点各用自己的 GMST，则是地固系（随地球自转漂移）的轨迹。
  */
 function eciKmToFixed(eci: satellite.EciVec3<number>, gmst: number): Cesium.Cartesian3 {
-  const ecf = satellite.eciToEcf(eci, gmst);
+  const ecf = satellite.eciToEcf(eci, gmst); // 惯性系转地固系坐标的关键代码
   // satellite.js 给 km，Cesium 要 m
-  return Cesium.Cartesian3.fromElements(ecf.x * 1000, ecf.y * 1000, ecf.z * 1000, new Cesium.Cartesian3());
+  return Cesium.Cartesian3.fromElements(ecf.x * 1000, ecf.y * 1000, ecf.z * 1000, new Cesium.Cartesian3()); // 传入新的 Cesium.Cartesian3 实例，避免修改原始数据
 }
 
 function computeSatelliteParams(satrec: satellite.SatRec) {
@@ -160,19 +161,38 @@ function computeSatelliteParams(satrec: satellite.SatRec) {
   return { periodMin, inclinationDeg };
 }
 
+// ============ 卫星当前位置 ============
+// 缓存上一帧的有效位置：传播失败或结果非法时沿用它，避免卫星瞬移到地心
+let lastValidIssPosition: Cesium.Cartesian3 | undefined;
+
+function computeIssPosition(): Cesium.Cartesian3 | undefined {
+  const date = currentSimDate();
+  const pv = satellite.propagate(issSatrec, date);
+  if (!pv || !pv.position) return lastValidIssPosition;
+
+  const pos = eciKmToFixed(pv.position as satellite.EciVec3<number>, satellite.gstime(date));
+  // 轨道衰变/超出模型有效期时可能返回 NaN 或 Infinity，直接丢弃
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) {
+    return lastValidIssPosition;
+  }
+  lastValidIssPosition = pos;
+  return pos;
+}
+
 // ============ 轨道计算 ============
 function computeOrbitPoints(): Cesium.Cartesian3[] {
-  const now = currentSimDate();
+  const now = currentSimDate(); // 当前模拟时刻，是当前时间加上模拟的偏移量
+
   // 整条轨迹统一用当前时刻的 GMST → 轨迹固定在惯性系中，地球在其下方自转
-  const gmstNow = satellite.gstime(now);
-  const totalMs = periodMin * 60 * 1000 * orbitPeriods.value;
-  const samples = orbitSamples.value;
-  const stepMs = totalMs / samples;
+  const gmstNow = satellite.gstime(now); // 当前时刻的 GMST，单位：弧度，表示现在地球自转到了什么角度
+  const totalMs = periodMin * 60 * 1000 * orbitPeriods.value; // 轨道总时间，单位：毫秒  periodMin是分钟单位 orbitPeriods 是周期数，这个值如果是2 表示绘制两圈
+  const samples = orbitSamples.value; // 采样点数量
+  const stepMs = totalMs / samples; // 每个采样点的时间间隔，单位：毫秒
 
   const result: Cesium.Cartesian3[] = [];
-  for (let i = 0; i <= samples; i++) {
-    const t = new Date(now.getTime() - totalMs / 2 + i * stepMs);
-    const pv = satellite.propagate(issSatrec, t);
+  for (let i = 0; i <= samples; i++) { // 输入采样点数量是721
+    const t = new Date(now.getTime() - totalMs / 2 + i * stepMs); // 计算当前采样点的时间，单位：毫秒 让当前采样点的时间在轨道中心位置
+    const pv = satellite.propagate(issSatrec, t); // 计算当前采样点的位置和速度，都是三维矢量
     if (!pv || !pv.position) continue;
     result.push(eciKmToFixed(pv.position as satellite.EciVec3<number>, gmstNow));
   }
@@ -204,13 +224,10 @@ function buildIssEntities(v: Cesium.Viewer) {
   issEntity = v.entities.add({
     id: 'iss',
     name: ISS_NAME,
-    position: new Cesium.CallbackProperty(() => {
-      const date = currentSimDate();
-      const gmst = satellite.gstime(date);
-      const pv = satellite.propagate(issSatrec, date);
-      if (!pv || !pv.position) return Cesium.Cartesian3.ZERO;
-      return eciKmToFixed(pv.position as satellite.EciVec3<number>, gmst);
-    }, false) as unknown as Cesium.PositionProperty,
+    position: new Cesium.CallbackProperty(
+      () => computeIssPosition(),
+      false,
+    ) as unknown as Cesium.PositionProperty,
     point: {
       pixelSize: 9,
       color: issColor,
@@ -251,6 +268,7 @@ function attachGroundTrack(v: Cesium.Viewer) {
       width: 1,
       material: issColor.withAlpha(0.45),
       clampToGround: true,
+      arcType: Cesium.ArcType.GEODESIC,
     },
   });
 }
