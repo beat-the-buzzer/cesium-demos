@@ -116,6 +116,14 @@ const cesium: AppRouteModule = {
             title: 'tle',
           },
         },
+        {
+          path: 'orbital-elements',
+          name: 'OrbitalElements',
+          component: () => import('@/views/cesium/app/orbital-elements.vue'),
+          meta: {
+            title: '轨道六根数',
+          },
+        },
     
       ],
     },
