@@ -33,6 +33,11 @@
       </div>
 
       <div class="toggle-row">
+        <span class="section-title">太阳阴影</span>
+        <Switch v-model:checked="sunShadowEnabled" size="small" />
+      </div>
+
+      <div class="toggle-row">
         <span class="section-title">地球透明</span>
         <Switch v-model:checked="earthTransparent" size="small" />
       </div>
@@ -161,6 +166,21 @@ const derived = computed(() => {
 });
 
 const isInvalidOrbit = computed(() => derived.value.perigeeAlt < 0);
+
+// ============ 太阳阴影 ============
+const sunShadowEnabled = ref(false);
+
+watch(sunShadowEnabled, (enabled) => {
+  const v = viewer.value;
+  if (!v || v.isDestroyed()) return;
+  // 开启太阳光照明，否则地形/实体阴影不被渲染（也没有昼夜分界）
+  v.scene.globe.enableLighting = enabled;
+  // 阴影贴图：由光源（太阳）投射阴影
+  v.shadows = enabled;
+  v.terrainShadows = enabled
+    ? Cesium.ShadowMode.RECEIVE_ONLY
+    : Cesium.ShadowMode.DISABLED;
+});
 
 // ============ 地球透明 ============
 const earthTransparent = ref(false);
