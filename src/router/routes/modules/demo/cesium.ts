@@ -4,15 +4,15 @@ import { getParentLayout, LAYOUT } from '@/router/constant';
 import { RoleEnum } from '@/enums/roleEnum';
 import { t } from '@/hooks/web/useI18n';
 
-const cesuim: AppRouteModule = {
-  path: '/cesuim',
-  name: 'Cesuim',
+const cesium: AppRouteModule = {
+  path: '/cesium',
+  name: 'cesium',
   component: LAYOUT,
-  redirect: '/cesuim/basic/page',
+  redirect: '/cesium/basic/page',
   meta: {
     orderNo: 1,
     icon: 'ion:key-outline',
-    title: 'cesuim',
+    title: 'cesium',
   },
 
   children: [
@@ -116,10 +116,18 @@ const cesuim: AppRouteModule = {
             title: 'tle',
           },
         },
+        {
+          path: 'orbital-elements',
+          name: 'OrbitalElements',
+          component: () => import('@/views/cesium/app/orbital-elements.vue'),
+          meta: {
+            title: '轨道六根数',
+          },
+        },
     
       ],
     },
   ],
 };
 
-export default cesuim;
+export default cesium;
