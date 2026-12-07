@@ -214,7 +214,7 @@ function buildEquatorPlane(v: Cesium.Viewer) {
   const ring: Cesium.Cartesian3[] = [];
 
   for (let k = 0; k <= steps; k++) {
-    const t = (k / steps) * Math.PI * 2;
+    const t = (k / steps) * Math.PI * 2; // 这一步很关键
     disc.push(
       Cesium.Cartesian3.fromElements(
         Math.cos(t) * planeRadiusKm * 1000,
@@ -319,7 +319,7 @@ function computeOrbitPoints(): Cesium.Cartesian3[] {
   const points: Cesium.Cartesian3[] = [];
 
   for (let k = 0; k <= ORBIT_SAMPLES; k++) {
-    const E = (k / ORBIT_SAMPLES) * Math.PI * 2;
+    const E = (k / ORBIT_SAMPLES) * Math.PI * 2; // 每步走一度，椭圆中心是原点，这样就能均匀采样了
     const x = a * (Math.cos(E) - e);
     const y = b * Math.sin(E);
     points.push(perifocalToFixed(x, y, P, Q));
@@ -476,16 +476,17 @@ function addAnnoLabel(v: Cesium.Viewer, position: Cesium.Cartesian3, text: strin
 function annotateSemiMajorAxis(v: Cesium.Viewer) {
   const { a, e } = elements;
   const { P, Q } = rotationBasis();
-  const peri = perifocalToFixed(a * (1 - e), 0, P, Q);
-  const apo = perifocalToFixed(-a * (1 + e), 0, P, Q);
-  const center = perifocalToFixed(-a * e, 0, P, Q);
+  const peri = perifocalToFixed(a * (1 - e), 0, P, Q); //  近地点
+  const apo = perifocalToFixed(-a * (1 + e), 0, P, Q); //  远地点
+  const center = perifocalToFixed(-a * e, 0, P, Q); //  椭圆中心
   const mid = Cesium.Cartesian3.midpoint(center, peri, new Cesium.Cartesian3());
 
-  addAnnoLine(v, peri, apo, true);
-  addAnnoLine(v, center, peri, false, 3);
-  addAnnoPoint(v, peri, '近地点');
-  addAnnoPoint(v, apo, '远地点');
-  addAnnoLabel(v, mid, `a = ${a.toFixed(0)} km`);
+  addAnnoLine(v, peri, apo, true); // 长轴虚线-连接近地点和远地点
+  addAnnoLine(v, center, peri, false, 3); // 椭圆中心到近地点的 a 段 - 实线
+  addAnnoPoint(v, peri, '近地点');  // 近地点
+  addAnnoPoint(v, apo, '远地点');  // 远地点
+  addAnnoPoint(v, center, '椭圆中心'); // 椭圆中心
+  addAnnoLabel(v, mid, `a = ${a.toFixed(0)} km`); // 半长轴
 }
 
 /** 偏心率：两个焦点 + 椭圆中心，标出 c = a·e */
@@ -493,17 +494,16 @@ function annotateEccentricity(v: Cesium.Viewer) {
   const { a, e } = elements;
   const { P, Q } = rotationBasis();
   const focus1 = Cesium.Cartesian3.ZERO; // 地心即一个焦点
-  const focus2 = perifocalToFixed(-2 * a * e, 0, P, Q);
-  const center = perifocalToFixed(-a * e, 0, P, Q);
-  const mid = Cesium.Cartesian3.midpoint(focus1, center, new Cesium.Cartesian3());
+  const focus2 = perifocalToFixed(-2 * a * e, 0, P, Q); //  另一个焦点
+  const center = perifocalToFixed(-a * e, 0, P, Q); //  椭圆中心
+  const mid = Cesium.Cartesian3.midpoint(focus1, center, new Cesium.Cartesian3()); //  焦点到椭圆中心的中点(这里是用来填充文字的)
 
-  addAnnoLine(v, focus1, focus2, true);
-  addAnnoLine(v, focus1, center, false, 3);
+  addAnnoLine(v, focus1, focus2, true); //  焦点 F₁ 到焦点 F₂ 的连线
+  addAnnoLine(v, focus1, center, false, 3); //  焦点 F₁ 到椭圆中心的连线 - 实线
   addAnnoPoint(v, focus1, '焦点 F₁(地心)');
   addAnnoPoint(v, focus2, '焦点 F₂');
   addAnnoPoint(v, center, '椭圆中心');
   addAnnoLabel(v, mid, `c = a·e = ${(a * e).toFixed(0)} km`);
-  addAnnoLabel(v, perifocalToFixed(-2.2 * a * e, a * Math.sqrt(1 - e * e) * 0.5, P, Q), `e = ${e.toFixed(3)}`);
 }
 
 /** 春分点 + 升交点赤经：X 轴射线、升交点连线、赤道面内的 Ω 角弧 */
@@ -515,30 +515,32 @@ function annotateEquinoxAndRaan(v: Cesium.Viewer) {
 
   // 升交点：真近点角 ν = -ω 处的轨道点
   const nuNode = -w;
-  const rNode = (a * (1 - e * e)) / (1 + e * Math.cos(nuNode));
-  const nodePoint = perifocalToFixed(rNode * Math.cos(nuNode), rNode * Math.sin(nuNode), P, Q);
+  const rNode = (a * (1 - e * e)) / (1 + e * Math.cos(nuNode)); // 根据公式计算升交点的半径（极坐标）
+  const nodePoint = perifocalToFixed(rNode * Math.cos(nuNode), rNode * Math.sin(nuNode), P, Q); // 极坐标转直角坐标，然后再经过坐标转换
 
-  // 春分点方向 = 惯性系 X 轴
+  // 春分点方向 = 惯性系 X 轴  就是（N, 0, 0）, N 延长一些，便于观察
   const lenKm = Math.max(a * (1 + e) * 1.25, 15000);
   const equinoxEnd = Cesium.Cartesian3.fromElements(lenKm * 1000, 0, 0, new Cesium.Cartesian3());
 
-  addAnnoLine(v, Cesium.Cartesian3.ZERO, equinoxEnd, true);
+  addAnnoLine(v, Cesium.Cartesian3.ZERO, equinoxEnd, true); //  地心到春分点方向的连线
   addAnnoPoint(v, equinoxEnd, '春分点 γ');
   addAnnoLabel(v, Cesium.Cartesian3.fromElements(lenKm * 0.55 * 1000, 0, 0), '惯性系 X 轴方向');
 
-  addAnnoLine(v, Cesium.Cartesian3.ZERO, nodePoint, true);
+  addAnnoLine(v, Cesium.Cartesian3.ZERO, nodePoint, true); //  地心到升交点的连线
   addAnnoPoint(v, nodePoint, '升交点');
 
-  if (raan > 0.5) {
-    const arcR = rNode * 1.05;
-    const steps = Math.max(8, Math.ceil(raan / 3));
+  // 在两条线中画出圆弧的方法 
+  if (raan > 0.5) { 
+    // raan如何很小，在页面上都标不出来，直接就不画了
+    const arcR = rNode * 1.05; //  圆弧的半径
+    const steps = Math.max(8, Math.ceil(raan / 3)); // 绘制弧线也是要分段的
     const arcPoints: Cesium.Cartesian3[] = [];
     for (let k = 0; k <= steps; k++) {
-      const t = (k / steps) * O;
+      const t = (k / steps) * O; //  计算每个分段的角度 O就是升交点赤经的角度
       arcPoints.push(
         Cesium.Cartesian3.fromElements(
-          Math.cos(t) * arcR * 1000,
-          Math.sin(t) * arcR * 1000,
+          Math.cos(t) * arcR * 1000, //  圆弧的 x 坐标
+          Math.sin(t) * arcR * 1000, //  圆弧的 y 坐标
           0,
           new Cesium.Cartesian3(),
         ),
@@ -550,7 +552,7 @@ function annotateEquinoxAndRaan(v: Cesium.Viewer) {
           positions: arcPoints,
           width: 2,
           material: ANNOTATION_COLOR,
-          arcType: Cesium.ArcType.NONE,
+          arcType: Cesium.ArcType.NONE, // 默认的 GEODESIC 会把顶点当成椭球面坐标重算路径，把这条悬空的弧压扁到地表
         },
       }),
     );
@@ -562,6 +564,7 @@ function annotateEquinoxAndRaan(v: Cesium.Viewer) {
       0,
       new Cesium.Cartesian3(),
     );
+    // 计算出接近中心点的位置，填入文字
     addAnnoLabel(v, labelPos, `Ω = ${raan.toFixed(0)}°`);
   }
 }
@@ -577,8 +580,8 @@ function annotateArgp(v: Cesium.Viewer) {
 
   const nuNode = -w;
   const rNode = (a * (1 - e * e)) / (1 + e * Math.cos(nuNode));
-  const nodePoint = perifocalToFixed(rNode * Math.cos(nuNode), rNode * Math.sin(nuNode), P, Q);
-  const periPoint = perifocalToFixed(a * (1 - e), 0, P, Q);
+  const nodePoint = perifocalToFixed(rNode * Math.cos(nuNode), rNode * Math.sin(nuNode), P, Q); //  升交点（在升交点赤经里也绘制过）
+  const periPoint = perifocalToFixed(a * (1 - e), 0, P, Q); // 近地点
 
   addAnnoLine(v, Cesium.Cartesian3.ZERO, nodePoint, true);
   addAnnoPoint(v, nodePoint, '升交点');
@@ -590,6 +593,7 @@ function annotateArgp(v: Cesium.Viewer) {
     const steps = Math.max(8, Math.ceil(argp / 3));
     const arcPoints: Cesium.Cartesian3[] = [];
 
+    // 公式做转换
     const dirAt = (u: number) =>
       new Cesium.Cartesian3(
         P.x * Math.cos(u - w) + Q.x * Math.sin(u - w),

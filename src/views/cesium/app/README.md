@@ -119,13 +119,48 @@ $$
 
 #### 3.3 旋转基向量 $\mathbf{P}$ 和 $\mathbf{Q}$（`rotationBasis` 函数）
 
-标准旋转矩阵：
+三个具体的旋转矩阵（分别代入 $\omega$、$i$、$\Omega$）：
 
 $$
-R_z(\theta) = \begin{pmatrix} \cos\theta & -\sin\theta & 0 \\ \sin\theta & \cos\theta & 0 \\ 0 & 0 & 1 \end{pmatrix},
-\qquad
-R_x(\theta) = \begin{pmatrix} 1 & 0 & 0 \\ 0 & \cos\theta & -\sin\theta \\ 0 & \sin\theta & \cos\theta \end{pmatrix}
+R_z(\omega) = \begin{pmatrix} \cos\omega & -\sin\omega & 0 \\ \sin\omega & \cos\omega & 0 \\ 0 & 0 & 1 \end{pmatrix}
 $$
+
+$$
+R_x(i) = \begin{pmatrix} 1 & 0 & 0 \\ 0 & \cos i & -\sin i \\ 0 & \sin i & \cos i \end{pmatrix}
+$$
+
+$$
+R_z(\Omega) = \begin{pmatrix} \cos\Omega & -\sin\Omega & 0 \\ \sin\Omega & \cos\Omega & 0 \\ 0 & 0 & 1 \end{pmatrix}
+$$
+
+按 $R = R_z(\Omega)\,R_x(i)\,R_z(\omega)$ 依次相乘（矩阵作用顺序从右往左），得到完整的旋转矩阵：
+
+$$
+\begin{aligned}
+R &= R_z(\Omega)\,R_x(i)\,R_z(\omega) \\
+&= \begin{pmatrix}
+\cos\Omega\cos\omega - \sin\Omega\sin\omega\cos i &
+-\cos\Omega\sin\omega - \sin\Omega\cos\omega\cos i &
+\sin\Omega\sin i \\
+\sin\Omega\cos\omega + \cos\Omega\sin\omega\cos i &
+-\sin\Omega\sin\omega + \cos\Omega\cos\omega\cos i &
+-\cos\Omega\sin i \\
+\sin\omega\sin i &
+\cos\omega\sin i &
+\cos i
+\end{pmatrix}
+\end{aligned}
+$$
+
+$R$ 的三列就是近焦点系三个轴在惯性系中的方向向量：
+
+| 列 | 含义 | 符号 |
+| --- | --- | --- |
+| 第 1 列 | 近焦点 $x_p$ 轴（指向近地点） | $\mathbf{P}$ |
+| 第 2 列 | 近焦点 $y_p$ 轴（轨道面内垂直于 $\mathbf{P}$） | $\mathbf{Q}$ |
+| 第 3 列 | 轨道面法向（角动量方向） | $\mathbf{W}$ |
+
+第三列 $\mathbf{W} = (\sin\Omega\sin i,\ -\cos\Omega\sin i,\ \cos i)^T$ 代码未使用，但若要画轨道面法向或算角动量，可直接取用。
 
 **关键观察：只需要 $R$ 的前两列。** 因为近焦点坐标的第三个分量恒为 0：
 
@@ -138,7 +173,7 @@ $$
 
 也就是说：**只要算出 $R$ 的第一列 $\mathbf{P}$ 和第二列 $\mathbf{Q}$，第三列根本用不到**。这就是 `rotationBasis()` 只返回两个向量、而不保存完整 $3\times3$ 矩阵的原因。
 
-**$\mathbf{P}$ 的推导**：$\mathbf{P} = R_z(\Omega)R_x(i)R_z(\omega)\,\hat{x}$，其中 $\hat{x} = (1,0,0)^T$。
+**$\mathbf{P}$ 的逐步验证**：$\mathbf{P}$ 即 $\hat{x}$ 经三次旋转后的像，$\mathbf{P} = R_z(\Omega)R_x(i)R_z(\omega)\,\hat{x}$，其中 $\hat{x} = (1,0,0)^T$。
 
 1. $R_z(\omega)\hat{x} = (\cos\omega,\ \sin\omega,\ 0)^T$
 2. $R_x(i)$ 作用后：$(\cos\omega,\ \sin\omega\cos i,\ \sin\omega\sin i)^T$
@@ -152,7 +187,7 @@ $$
 \end{pmatrix}
 $$
 
-**$\mathbf{Q}$ 的推导**：$\mathbf{Q} = R_z(\Omega)R_x(i)R_z(\omega)\,\hat{y}$，其中 $\hat{y} = (0,1,0)^T$。
+**$\mathbf{Q}$ 的逐步验证**：$\mathbf{Q} = R_z(\Omega)R_x(i)R_z(\omega)\,\hat{y}$，其中 $\hat{y} = (0,1,0)^T$。
 
 1. $R_z(\omega)\hat{y} = (-\sin\omega,\ \cos\omega,\ 0)^T$
 2. $R_x(i)$ 作用后：$(-\sin\omega,\ \cos\omega\cos i,\ \cos\omega\sin i)^T$
@@ -267,7 +302,7 @@ $$
 
 **为什么 $\mathbf{P}$、$\mathbf{Q}$ 一定是单位向量且互相垂直？** 因为 $R$ 是正交矩阵（三次旋转矩阵的乘积仍正交），满足 $R^T R = I$，其列向量必然单位且两两正交，即 $|\mathbf{P}| = |\mathbf{Q}| = 1$、$\mathbf{P}\cdot\mathbf{Q} = 0$。实用副产品：$|\mathbf{p}| = \sqrt{x^2 + y^2}$ 恒成立——旋转不改变距离，这也是 3.5 节能通过验证的原因。
 
-**$\mathbf{P} \times \mathbf{Q}$ 是什么？** 是 $R$ 的第三列，即轨道面的单位法向量 $\hat{h}$（角动量方向）。代码里未用到，但若要画轨道面法向或计算轨道角动量，直接 `Cesium.Cartesian3.cross(P, Q, new Cartesian3())` 即可。
+**$\mathbf{P} \times \mathbf{Q}$ 是什么？** 就是 $R$ 的第三列 $\mathbf{W}$，即轨道面的单位法向量（角动量方向）。代码里未用到，但若要画轨道面法向或计算轨道角动量，直接 `Cesium.Cartesian3.cross(P, Q, new Cartesian3())` 即可。
 
 **这套方法论的通用性。** `rotationBasis` + `perifocalToFixed` 是航天动力学的标准做法，NASA、ESA、AGI STK 内部都用这套；任何二体轨道问题（行星、彗星、双星）都能套用。它与 `tle.vue` 中的 SGP4 模型是互补关系：开普勒六根数是**理想二体解析解**，SGP4 是**考虑摄动的数值传播模型**。
 
@@ -388,21 +423,110 @@ polygon: {
 
 #### 6. 黄道面（`annotateEclipticPlane`）
 
-黄道面是地球绕太阳公转的轨道平面，与赤道面夹角约 $\varepsilon \approx 23.439^\circ$（黄赤交角）。两平面的交线就是春分点连线（惯性系 $X$ 轴）。
+黄道面是地球绕太阳公转的轨道平面（地心视角），与赤道面夹角约 $\varepsilon \approx 23.439^\circ$（黄赤交角）。两平面的交线就是春分点连线（惯性系 $X$ 轴）。与轨道面不同，黄道面在惯性系中**朝向固定**，不随六根数变化。
 
-构造方法：对角度 $t \in [0, 2\pi]$，在黄道面内构造半径为 $R$ 的圆：
+本标注共绘制三样东西：半透明黄道面圆盘、黄道与赤道的交线、`黄道面 ε = 23.44°` 文字标签。
+
+##### 6.1 参数
+
+| 参数 | 取值 | 理由 |
+| --- | --- | --- |
+| $R$ | $\max(1.35a,\ 2R_\oplus)$ | 轨道大时圆盘要包住轨道便于对比；轨道小时也要比地球大一圈才看得见 |
+| $\varepsilon$ | $23.439^\circ$（J2000 平均黄赤交角） | 固定物理常数，不做时间演化（实际年变化约 $0.013''$，可忽略） |
+| `steps` | $128$ | 仅画轮廓 + 半透明填充，128 段已足够平滑 |
+
+##### 6.2 圆盘的构造：绕 $X$ 轴旋转 $\varepsilon$
+
+先取赤道面（$z=0$ 平面）上半径为 $R$ 的圆：
 
 $$
-\begin{aligned}
-x(t) &= R\cos t \\
-y(t) &= R\sin t\cos\varepsilon \\
-z(t) &= R\sin t\sin\varepsilon
-\end{aligned}
+(x, y, z) = (R\cos t,\ R\sin t,\ 0)
 $$
 
-这相当于"把赤道面绕 $X$ 轴旋转 $\varepsilon$ 角"得到黄道面。半径取 $\max(1.35a,\ 2R_\oplus)$，确保轨道较大时黄道面能包住轨道便于对比。
+再绕 $X$ 轴旋转 $\varepsilon$：
 
-最后再画一条沿 $X$ 轴的虚线，表示黄道与赤道的交线（即春分点连线），并在黄道面内部贴 `黄道面 ε = 23.44°` 标签。
+$$
+R_x(\varepsilon) = \begin{pmatrix} 1 & 0 & 0 \\ 0 & \cos\varepsilon & -\sin\varepsilon \\ 0 & \sin\varepsilon & \cos\varepsilon \end{pmatrix}
+$$
+
+由于 $z = 0$，代入后得到代码中的构造公式：
+
+$$
+x(t) = R\cos t, \qquad
+y(t) = R\sin t\cos\varepsilon, \qquad
+z(t) = R\sin t\sin\varepsilon
+$$
+
+**为什么必须绕 $X$ 轴转？** 因为两平面的交线是春分点连线（$X$ 轴）。旋转时只有旋转轴上的点保持不动，绕 $X$ 轴旋转才能保证交线不变；转完后黄道面仍包含 $X$ 轴，交线自然正确。若误用 $R_y$ 或 $R_z$，交线会被一起转走，几何就错了。
+
+**参数 $t$ 的物理含义是黄经**：
+
+| $t$ | 坐标 | 含义 |
+| --- | --- | --- |
+| $0^\circ$ | $(R,\ 0,\ 0)$ | 春分点方向（两平面交线端点） |
+| $90^\circ$ | $(0,\ R\cos\varepsilon,\ R\sin\varepsilon)$ | 黄经 $90^\circ$，赤纬 $=\varepsilon$（北回归线方向） |
+| $180^\circ$ | $(-R,\ 0,\ 0)$ | 秋分点方向（交线另一端） |
+| $270^\circ$ | $(0,\ -R\cos\varepsilon,\ -R\sin\varepsilon)$ | 黄经 $270^\circ$（南回归线方向） |
+
+$k=0$ 与 $k=\text{steps}$ 得到同一点，`PolygonHierarchy` 不要求闭合，重复点会被忽略。
+
+##### 6.3 渲染成多边形
+
+```ts
+polygon: {
+  hierarchy: new Cesium.PolygonHierarchy(disc),
+  material: ANNOTATION_COLOR.withAlpha(0.14),
+  perPositionHeight: true,
+  outline: true,
+  outlineColor: ANNOTATION_COLOR.withAlpha(0.6),
+}
+```
+
+- `perPositionHeight: true` 是**必要条件**：Cesium 的 polygon 默认把顶点当作经纬度投影到椭球面，结果会变成贴地的一圈条带；开启后每个顶点按自身真实高度渲染，才能得到悬空倾斜的圆盘。
+- 面用 0.14 透明度、轮廓 0.6：面足够淡，不遮挡地球与轨道；轮廓清晰可读。
+- 圆盘会穿过地球内部，被遮挡的部分由深度测试自动裁掉，形成"半个黄道面在地球后面"的自然效果。
+
+##### 6.4 交线与标签
+
+```ts
+const half = radiusKm * 1.02 * 1000;
+addAnnoLine(v, (-half, 0, 0), (half, 0, 0), true);   // 沿 X 轴的虚线
+```
+
+交线沿 $X$ 轴，两端各伸出圆盘边缘 2%，让交线从轮廓里"露出头"，强调它同时属于两个平面。方向与 `annotateEquinoxAndRaan` 中的春分点射线完全一致，两个标注在视觉上可以对上。
+
+标签位置取"$t = 90^\circ$ 方向、半径 0.85 倍"：
+
+$$
+(0,\ R\cos\varepsilon,\ R\sin\varepsilon)\times 0.85
+$$
+
+三个考虑：
+
+1. $z > 0$，标签浮在轨道平面之上，从常见俯视视角不会被轨道线压住；
+2. 不选 $t = 0^\circ$ 是因为那里正好是交线，标签会与虚线打架；
+3. 0.85 倍半径使它落在圆盘内部，不会跑到轮廓外悬空。
+
+##### 6.5 数值自检（默认 $a = 12000$ km，$R = 16200$ km）
+
+| $t$ | 计算值 (km) | 检验 |
+| --- | --- | --- |
+| $0^\circ$ | $(16200,\ 0,\ 0)$ | $z=0$，在赤道面内，是交线端点 ✓ |
+| $90^\circ$ | $(0,\ 14863,\ 6444)$ | $\arctan(6444/14863) \approx 23.44^\circ = \varepsilon$ ✓ |
+| $180^\circ$ | $(-16200,\ 0,\ 0)$ | $z=0$，交线另一端 ✓ |
+| $270^\circ$ | $(0,\ -14863,\ -6444)$ | 与 $90^\circ$ 关于 $z$ 轴对称 ✓ |
+
+只有 $t=0^\circ$ 与 $180^\circ$ 的 $z$ 分量为 0——从数值上验证了"两平面交线恰好是 $X$ 轴"。
+
+##### 6.6 与其它标注的关系
+
+| 标注 | 参照 | 用途 |
+| --- | --- | --- |
+| 轨道面（`annotateOrbitalPlane`） | 由 $i$、$\Omega$ 决定，随根数变化 | 看轨道所在平面 |
+| 黄道面（本方法） | 惯性系固定，只与地球自转轴有关 | 看轨道面相对黄道的倾角 |
+| 春分点 / $\Omega$ | $X$ 轴 | 两个面共用的基准线 |
+
+教学落脚点：轨道倾角 $i$ 是相对**赤道面**定义的，而黄道面是太阳系的"自然参考面"。两个面同时摆出，就能直观看出轨道相对黄道倾斜多少——这是太阳同步轨道、黄道面星座等实际任务中比 $i$ 更常用的约束。
 
 ---
 
