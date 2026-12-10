@@ -11,7 +11,7 @@ const cesium: AppRouteModule = {
   redirect: '/cesium/basic/page',
   meta: {
     orderNo: 1,
-    icon: 'ion:key-outline',
+    icon: 'ion:globe-outline',
     title: 'cesium',
   },
 
@@ -122,6 +122,22 @@ const cesium: AppRouteModule = {
           component: () => import('@/views/cesium/app/orbital-elements.vue'),
           meta: {
             title: '轨道六根数',
+          },
+        },
+        {
+          path: 'crash',
+          name: 'Crash',
+          component: () => import('@/views/cesium/app/crash.vue'),
+          meta: {
+            title: '碰撞预警',
+          },
+        },
+        {
+          path: 'orbit-catalog',
+          name: 'OrbitCatalog',
+          component: () => import('@/views/cesium/app/orbit-catalog.vue'),
+          meta: {
+            title: '二体推演',
           },
         },
     

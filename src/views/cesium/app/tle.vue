@@ -11,7 +11,51 @@
         <div class="section-title">轨道参数（由 TLE 解析）</div>
         <div class="info-row"><span>周期</span><span class="val">{{ periodMin.toFixed(1) }} min</span></div>
         <div class="info-row"><span>倾角</span><span class="val">{{ inclinationDeg.toFixed(2) }}°</span></div>
-        <div class="info-row"><span>轨迹坐标系</span><span class="val">惯性系 ECI</span></div>
+        <div class="info-row"><span>轨迹坐标系</span><span class="val">惯性系 TEME</span></div>
+      </div>
+
+      <!-- 卫星当前位置 -->
+      <div class="section">
+        <div class="section-title">卫星当前位置（ECEF）</div>
+        <template v-if="satPos">
+          <div class="info-row"><span>经度</span><span class="val">{{ satPos.lon.toFixed(4) }}°</span></div>
+          <div class="info-row"><span>纬度</span><span class="val">{{ satPos.lat.toFixed(4) }}°</span></div>
+          <div class="info-row"><span>高度</span><span class="val">{{ satPos.alt.toFixed(2) }} km</span></div>
+          <div class="info-row">
+            <span>X / Y / Z</span>
+            <span class="val small">{{ satPos.x.toFixed(1) }} / {{ satPos.y.toFixed(1) }} / {{ satPos.z.toFixed(1) }} km</span>
+          </div>
+        </template>
+        <div v-else class="info-row"><span>坐标</span><span class="val">—</span></div>
+      </div>
+
+      <!-- 指定时刻状态 -->
+      <div class="section">
+        <div class="section-title">指定时刻状态 · 2026-12-10 12:00 UTC</div>
+        <template v-if="fixedState">
+          <div class="info-row">
+            <span>位置 TEME (km)</span>
+            <span class="val small">{{ fixedState.px.toFixed(1) }} / {{ fixedState.py.toFixed(1) }} / {{ fixedState.pz.toFixed(1) }}</span>
+          </div>
+          <div class="info-row">
+            <span>位置 ECEF (km)</span>
+            <span class="val small">{{ fixedState.x.toFixed(1) }} / {{ fixedState.y.toFixed(1) }} / {{ fixedState.z.toFixed(1) }}</span>
+          </div>
+          <div class="info-row">
+            <span>经度 / 纬度</span>
+            <span class="val">{{ fixedState.lon.toFixed(4) }}° / {{ fixedState.lat.toFixed(4) }}°</span>
+          </div>
+          <div class="info-row"><span>高度</span><span class="val">{{ fixedState.alt.toFixed(2) }} km</span></div>
+          <div class="info-row">
+            <span>速度 TEME (km/s)</span>
+            <span class="val small">{{ fixedState.vx.toFixed(3) }} / {{ fixedState.vy.toFixed(3) }} / {{ fixedState.vz.toFixed(3) }}</span>
+          </div>
+          <div class="info-row">
+            <span>速度 ECEF (km/s)</span>
+            <span class="val small">{{ fixedState.evx.toFixed(3) }} / {{ fixedState.evy.toFixed(3) }} / {{ fixedState.evz.toFixed(3) }}</span>
+          </div>
+        </template>
+        <div v-else class="info-row"><span>状态</span><span class="val">传播失败</span></div>
       </div>
 
       <!-- TLE 原始根数 -->
@@ -107,9 +151,12 @@ const showLabels = ref(true);
 const showGroundTrack = ref(false);
 
 const fps = ref(0);
+// 面板展示的卫星当前位置（经度/纬度单位度，高度与 ECEF 坐标单位 km）
+const satPos = ref<{ lon: number; lat: number; alt: number; x: number; y: number; z: number } | null>(null);
 let rafId = 0;
 let frameCount = 0;
 let fpsSampleAt = 0;
+let posSampleAt = 0;
 
 let issEntity: Cesium.Entity | undefined;
 let trackEntity: Cesium.Entity | undefined;
@@ -118,13 +165,59 @@ const { periodMin, inclinationDeg } = computeSatelliteParams(issSatrec);
 
 // TLE 原始根数的格式化展示值
 const formattedEpochDate = (() => {
-  const epochDate = new Date((issSatrec.jdsatepoch - 2444244.5) * 86400000);
+  // 2440587.5 是 Unix 历元 1970-01-01T00:00:00Z 对应的儒略日，JS Date 的毫秒基准
+  const epochDate = new Date((issSatrec.jdsatepoch - 2440587.5) * 86400000);
+  console.log('epochDate', epochDate)
   return epochDate.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 })();
 const nodeoDeg = Cesium.Math.toDegrees(issSatrec.nodeo);
 const argpoDeg = Cesium.Math.toDegrees(issSatrec.argpo);
 const moDeg = Cesium.Math.toDegrees(issSatrec.mo);
 const bstarStr = issSatrec.bstar.toExponential(5);
+
+/**
+ * 指定时刻（2026-12-10 12:00:00 UTC）的卫星状态，静态计算一次。
+ * 位置与速度同时给出惯性系 TEME（SGP4 原生坐标系）和地固系 ECEF 两套坐标（km、km/s）。
+ */
+const FIXED_STATE_DATE = new Date(Date.UTC(2026, 11, 10, 12, 0, 0));
+const EARTH_ROTATION_RATE = 7.292115e-5; // 地球自转角速度 rad/s
+const fixedState = (() => {
+  const pv = satellite.propagate(issSatrec, FIXED_STATE_DATE);
+  if (!pv || !pv.position || !pv.velocity) return null;
+
+  const eci = pv.position as satellite.EciVec3<number>;
+  const vel = pv.velocity as satellite.EciVec3<number>;
+  const gmst = satellite.gstime(FIXED_STATE_DATE);
+  const gd = satellite.eciToGeodetic(eci, gmst);
+  const ecf = satellite.eciToEcf(eci, gmst);
+
+  // 地固系速度 = 惯性系速度旋转到地固系 + ω×r 的牵连项：
+  // v_ecef = R(gmst)·v_eci + (ω·r_y, -ω·r_x, 0)
+  const rotVel = satellite.eciToEcf(vel, gmst);
+  const evx = rotVel.x + EARTH_ROTATION_RATE * ecf.y;
+  const evy = rotVel.y - EARTH_ROTATION_RATE * ecf.x;
+  const evz = rotVel.z;
+
+  if (!Number.isFinite(ecf.x) || !Number.isFinite(evx)) return null;
+
+  return {
+    px: eci.x,
+    py: eci.y,
+    pz: eci.z,
+    x: ecf.x,
+    y: ecf.y,
+    z: ecf.z,
+    lon: satellite.degreesLong(gd.longitude),
+    lat: satellite.degreesLat(gd.latitude),
+    alt: gd.height,
+    vx: vel.x,
+    vy: vel.y,
+    vz: vel.z,
+    evx,
+    evy,
+    evz,
+  };
+})();
 
 const formattedSimTime = computed(() => {
   const t = new Date(Date.now() + simOffsetMs.value);
@@ -143,7 +236,7 @@ function currentSimDate(): Date {
 }
 
 /**
- * 将 satellite.js 输出的 ECI 位置（km）按给定 GMST 转到地固系 ECEF（米）。
+ * 将 satellite.js 输出的 TEME 位置（km）按给定 GMST 转到地固系 ECEF（米）。
  *
  * 关键：对整条轨迹的所有采样点使用【同一个时刻】的 GMST 转换，
  * 得到的才是该时刻惯性系中的固定轨道平面（惯性系轨迹）。
@@ -177,6 +270,31 @@ function computeIssPosition(): Cesium.Cartesian3 | undefined {
   }
   lastValidIssPosition = pos;
   return pos;
+}
+
+/**
+ * 计算卫星当前位置（经纬高 + ECEF 坐标）供面板展示。
+ * 传播失败或结果非法时直接返回，保留上一次的有效值。
+ */
+function updateSatPosition() {
+  const date = currentSimDate();
+  const pv = satellite.propagate(issSatrec, date);
+  if (!pv || !pv.position) return;
+
+  const eci = pv.position as satellite.EciVec3<number>;
+  const gmst = satellite.gstime(date);
+  const gd = satellite.eciToGeodetic(eci, gmst);
+  if (!Number.isFinite(gd.longitude) || !Number.isFinite(gd.latitude) || !Number.isFinite(gd.height)) return;
+
+  const ecf = satellite.eciToEcf(eci, gmst);
+  satPos.value = {
+    lon: satellite.degreesLong(gd.longitude), // 弧度 → 度，-180~180
+    lat: satellite.degreesLat(gd.latitude),   // 弧度 → 度，-90~90
+    alt: gd.height,                           // km（星下点椭球高度）
+    x: ecf.x,
+    y: ecf.y,
+    z: ecf.z,
+  };
 }
 
 // ============ 轨道计算 ============
@@ -297,6 +415,12 @@ function tick(now: number) {
     simOffsetMs.value += dt * (timeScale.value - 1);
   }
 
+  // 面板坐标不需要每帧刷新，200ms 更新一次即可
+  if (now - posSampleAt > 200) {
+    updateSatPosition();
+    posSampleAt = now;
+  }
+
   frameCount++;
   if (now - fpsSampleAt > 500) {
     fps.value = (frameCount * 1000) / (now - fpsSampleAt);
@@ -355,6 +479,8 @@ onMounted(() => {
   // 启动主循环
   lastRealTime.value = performance.now();
   fpsSampleAt = lastRealTime.value;
+  posSampleAt = lastRealTime.value;
+  updateSatPosition(); // 首帧立即填充面板坐标
   rafId = requestAnimationFrame(tick);
 });
 
