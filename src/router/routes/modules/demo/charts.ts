@@ -38,6 +38,14 @@ const charts: AppRouteModule = {
       },
       component: () => import('@/views/demo/charts/map/Google.vue'),
     },
+    {
+      path: 'link',
+      name: 'Link',
+      meta: {
+        title: '链路',
+      },
+      component: () => import('@/views/demo/charts/map/link.vue'),
+    },
 
     {
       path: 'echarts',
