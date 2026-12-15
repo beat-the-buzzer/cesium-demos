@@ -140,6 +140,15 @@ const cesium: AppRouteModule = {
             title: '二体推演',
           },
         },
+
+        {
+          path: 'radar',
+          name: 'Radar',
+          component: () => import('@/views/cesium/app/radar.vue'),
+          meta: {
+            title: '雷达信号',
+          },
+        },
     
       ],
     },
