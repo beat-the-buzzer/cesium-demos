@@ -1,1 +1,0 @@
-import{_ as t}from"./entry/index-BVjPBlz3.js";import{Z as e,_ as r}from"./vue-oxgZ8eSV.js";import"./antd-sBGJop0o.js";const o={};function c(n,a){return e(),r("div",null,"平级详情页")}const l=t(o,[["render",c]]);export{l as default};
