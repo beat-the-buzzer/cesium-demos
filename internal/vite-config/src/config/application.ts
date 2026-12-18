@@ -69,6 +69,16 @@ function defineApplicationConfig(defineOptions: DefineOptions = {}) {
               vue: ['vue', 'pinia', 'vue-router'],
               antd: ['ant-design-vue', '@ant-design/icons-vue'],
             },
+            chunkFileNames: (chunk) => {
+              const name = chunk.name
+              // 把带下划线的文件名去掉下划线，其他文件名保持不变
+              return `assets/${name.replace(/_/g, '')}-[hash].js`
+            },
+            assetFileNames: (assetInfo) => {
+              // 把带下划线的文件名去掉下划线，其他文件名保持不变
+              const name = assetInfo?.name ||''
+              return `assets/${name.replace(/_/g, '')}-[hash].[ext]`
+            }
           },
         },
       },
