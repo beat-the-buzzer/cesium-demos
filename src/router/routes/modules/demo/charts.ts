@@ -80,6 +80,14 @@ const charts: AppRouteModule = {
             title: t('routes.demo.charts.pie'),
           },
         },
+        {
+          path: 'gantt',
+          name: 'Gantt',
+          component: () => import('@/views/demo/charts/GanttPage.vue'),
+          meta: {
+            title: '甘特图',
+          },
+        },
       ],
     },
   ],

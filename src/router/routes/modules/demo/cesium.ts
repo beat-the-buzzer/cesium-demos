@@ -1,8 +1,6 @@
 import type { AppRouteModule } from '@/router/types';
 
-import { getParentLayout, LAYOUT } from '@/router/constant';
-import { RoleEnum } from '@/enums/roleEnum';
-import { t } from '@/hooks/web/useI18n';
+import { LAYOUT } from '@/router/constant';
 
 const cesium: AppRouteModule = {
   path: '/cesium',
@@ -111,7 +109,7 @@ const cesium: AppRouteModule = {
         {
           path: 'tle',
           name: 'Tle',
-          component: () => import('@/views/cesium/app/tle.vue'),
+          component: () => import('@/views/cesium/app/tle/tle.vue'),
           meta: {
             title: 'tle',
           },
@@ -119,7 +117,7 @@ const cesium: AppRouteModule = {
         {
           path: 'orbital-elements',
           name: 'OrbitalElements',
-          component: () => import('@/views/cesium/app/orbital-elements.vue'),
+          component: () => import('@/views/cesium/app/orbital-elements/orbital-elements.vue'),
           meta: {
             title: '轨道六根数',
           },
@@ -144,12 +142,20 @@ const cesium: AppRouteModule = {
         {
           path: 'radar',
           name: 'Radar',
-          component: () => import('@/views/cesium/app/radar.vue'),
+          component: () => import('@/views/cesium/app/radar/radar.vue'),
           meta: {
             title: '雷达信号',
           },
         },
-    
+
+        {
+          path: 'fragment',
+          name: 'Fragment',
+          component: () => import('@/views/cesium/app/fragment/fragment.vue'),
+          meta: {
+            title: '碎片',
+          },
+        },
       ],
     },
   ],
