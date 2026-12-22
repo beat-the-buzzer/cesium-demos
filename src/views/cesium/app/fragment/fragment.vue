@@ -4,7 +4,12 @@
     <transition name="fade">
       <div v-show="loading" class="loading">
         <div class="spinner"></div>
-        <div class="loading-text">正在加载碎片数据…</div>
+        <div class="loading-text">
+          {{ dataReady ? '正在绘制碎片' : '正在生成碎片数据' }}
+          <template v-if="dataReady">
+            {{ loadedFragments.toLocaleString() }} / {{ totalFragments.toLocaleString() }}
+          </template>
+        </div>
       </div>
     </transition>
   </div>
@@ -13,18 +18,35 @@
 <script setup lang="ts">
   import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
   import * as Cesium from 'cesium';
+  import { onCLS, onINP, onLCP, type Metric } from 'web-vitals';
 
-  import { fragmentData } from './fragmentData';
+  import { FRAGMENT_COUNT, FRAGMENT_FIELDS, FRAGMENT_STRIDE } from './fragmentData';
+  import FragmentDataWorker from './fragmentData.worker?worker';
 
   window.Cesium = Cesium; // 将 Cesium 挂载到全局，方便调试
+  const webVitalsWindow = window as Window & { __fragmentWebVitalsRegistered?: boolean };
   const viewer = shallowRef<Cesium.Viewer | null>(null);
-  // 首次打开需加载 Cesium chunk 并创建数千个 billboard，用 loading 蒙层兜住这段空白
   const loading = ref(true);
+  const dataReady = ref(false);
+  const loadedFragments = ref(0);
+  const totalFragments = FRAGMENT_COUNT;
+  const BATCH_SIZE = 500;
 
   let collection: Cesium.BillboardCollection | null = null;
+  let fragmentWorker: Worker | null = null;
+  let fragmentValues: Float64Array | null = null;
   let removePreRender: (() => void) | null = null;
   let removePostRender: (() => void) | null = null;
   let fallbackTimer: number | null = null;
+  let batchFrame: number | null = null;
+
+  function reportWebVital(metric: Metric) {
+    console.info(`[web-vitals] ${metric.name}`, {
+      value: metric.value,
+      rating: metric.rating,
+      id: metric.id,
+    });
+  }
 
   // 碎片运动速度倍率：真实轨道一圈约 90 分钟，乘以该系数后在数秒到数十秒内完成一圈，
   // 保持连续平滑的同时让运动清晰可见。仅作用于展示层，不影响 fragmentData 的物理含义。
@@ -38,7 +60,23 @@
     speed: number;
   }
 
+  const RADAR_RANGE = 3_000_000;
+  const RADAR_HEIGHT = 2_400_000;
+  const RADAR_STATIONS = [
+    { name: '北京雷达站', longitude: 116.4074, latitude: 39.9042 },
+    { name: '三亚雷达站', longitude: 109.5119, latitude: 18.2528 },
+    { name: '喀什雷达站', longitude: 75.9898, latitude: 39.4704 },
+    { name: '漠河雷达站', longitude: 122.5388, latitude: 52.9722 },
+  ];
+
   onMounted(() => {
+    if (!webVitalsWindow.__fragmentWebVitalsRegistered) {
+      onLCP(reportWebVital);
+      onINP(reportWebVital);
+      onCLS(reportWebVital);
+      webVitalsWindow.__fragmentWebVitalsRegistered = true;
+    }
+
     const currentViewer = new Cesium.Viewer('cesium-container', {
       baseLayerPicker: false,
       baseLayer: Cesium.ImageryLayer.fromProviderAsync(
@@ -58,6 +96,57 @@
       destination: Cesium.Cartesian3.fromDegrees(105, 20, 22_000_000),
     });
 
+    const radarColor = new Cesium.Color(1, 0.12, 0.1, 1);
+    RADAR_STATIONS.forEach((station) => {
+      const position = Cesium.Cartesian3.fromDegrees(station.longitude, station.latitude);
+      const orientation = Cesium.Transforms.headingPitchRollQuaternion(
+        position,
+        new Cesium.HeadingPitchRoll(0, 0, 0),
+      );
+
+      currentViewer.entities.add({
+        name: `${station.name}空域覆盖`,
+        position,
+        orientation,
+        ellipsoid: {
+          radii: new Cesium.Cartesian3(RADAR_RANGE, RADAR_RANGE, RADAR_HEIGHT),
+          minimumClock: 0,
+          maximumClock: Cesium.Math.TWO_PI,
+          minimumCone: 0,
+          maximumCone: Cesium.Math.PI_OVER_TWO,
+          material: radarColor.withAlpha(0.17),
+          outline: true,
+          outlineColor: radarColor.withAlpha(0.7),
+          subdivisions: 128,
+          stackPartitions: 48,
+          slicePartitions: 48,
+          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 35_000_000),
+        },
+      });
+
+      currentViewer.entities.add({
+        name: station.name,
+        position,
+        point: {
+          pixelSize: 10,
+          color: radarColor,
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+        },
+        label: {
+          text: station.name,
+          font: '13px sans-serif',
+          fillColor: Cesium.Color.WHITE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 3,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          showBackground: true,
+          backgroundColor: radarColor.withAlpha(0.72),
+          pixelOffset: new Cesium.Cartesian2(0, -18),
+        },
+      });
+    });
+
     // 白色方块纹理：本身纯白，由 billboard 的 color 上色，得到彩色小方块
     const canvas = document.createElement('canvas');
     canvas.width = 4;
@@ -72,40 +161,75 @@
     const positions: Cesium.Cartesian3[] = [];
     const billboards: Cesium.Billboard[] = [];
 
-    for (let i = 0; i < fragmentData.length; i++) {
-      const f = fragmentData[i];
-      const cosR = Math.cos(f.raan);
-      const sinR = Math.sin(f.raan);
-      const cosI = Math.cos(f.inclination);
-      const sinI = Math.sin(f.inclination);
-      const a = f.semiMajorAxis;
+    let nextFragmentIndex = 0;
+    const addNextBatch = () => {
+      const values = fragmentValues;
+      if (!values) return;
 
-      // u = Rz(Ω)·(1,0,0) ； v = Rz(Ω)·(0, cos i, sin i) ，二者正交且已乘半长轴
-      const u = new Cesium.Cartesian3(cosR * a, sinR * a, 0);
-      const v = new Cesium.Cartesian3(-sinR * cosI * a, cosR * cosI * a, sinI * a);
-      orbits.push({ u, v, phase: f.phase, speed: f.speed });
+      const endIndex = Math.min(nextFragmentIndex + BATCH_SIZE, FRAGMENT_COUNT);
+      for (let i = nextFragmentIndex; i < endIndex; i++) {
+        const offset = i * FRAGMENT_STRIDE;
+        const semiMajorAxis = values[offset + FRAGMENT_FIELDS.semiMajorAxis];
+        const inclination = values[offset + FRAGMENT_FIELDS.inclination];
+        const raan = values[offset + FRAGMENT_FIELDS.raan];
+        const phase = values[offset + FRAGMENT_FIELDS.phase];
+        const speed = values[offset + FRAGMENT_FIELDS.speed];
+        const cosR = Math.cos(raan);
+        const sinR = Math.sin(raan);
+        const cosI = Math.cos(inclination);
+        const sinI = Math.sin(inclination);
 
-      // 初始位置（t=0）： pos = u·cos(phase) + v·sin(phase)
-      const c0 = Math.cos(f.phase);
-      const s0 = Math.sin(f.phase);
-      const pos = new Cesium.Cartesian3(
-        u.x * c0 + v.x * s0,
-        u.y * c0 + v.y * s0,
-        u.z * c0 + v.z * s0,
-      );
-      positions.push(pos);
+        // u = Rz(Ω)·(1,0,0) ； v = Rz(Ω)·(0, cos i, sin i) ，二者正交且已乘半长轴
+        const u = new Cesium.Cartesian3(cosR * semiMajorAxis, sinR * semiMajorAxis, 0);
+        const v = new Cesium.Cartesian3(
+          -sinR * cosI * semiMajorAxis,
+          cosR * cosI * semiMajorAxis,
+          sinI * semiMajorAxis,
+        );
+        orbits.push({ u, v, phase, speed });
 
-      billboards.push(
-        collection.add({
-          position: pos,
-          image: canvas,
-          width: f.size[0],
-          height: f.size[1],
-          color: new Cesium.Color(f.color[0], f.color[1], f.color[2], f.color[3]),
-          sizeInMeters: false,
-        }),
-      );
-    }
+        // 初始位置（t=0）： pos = u·cos(phase) + v·sin(phase)
+        const c0 = Math.cos(phase);
+        const s0 = Math.sin(phase);
+        const pos = new Cesium.Cartesian3(
+          u.x * c0 + v.x * s0,
+          u.y * c0 + v.y * s0,
+          u.z * c0 + v.z * s0,
+        );
+        positions.push(pos);
+
+        billboards.push(
+          collection!.add({
+            position: pos,
+            image: canvas,
+            width: values[offset + FRAGMENT_FIELDS.width],
+            height: values[offset + FRAGMENT_FIELDS.height],
+            color: new Cesium.Color(
+              values[offset + FRAGMENT_FIELDS.red],
+              values[offset + FRAGMENT_FIELDS.green],
+              values[offset + FRAGMENT_FIELDS.blue],
+              values[offset + FRAGMENT_FIELDS.alpha],
+            ),
+            sizeInMeters: false,
+          }),
+        );
+      }
+
+      nextFragmentIndex = endIndex;
+      loadedFragments.value = endIndex;
+
+      if (nextFragmentIndex < FRAGMENT_COUNT) {
+        batchFrame = window.requestAnimationFrame(addNextBatch);
+      } else {
+        loading.value = false;
+        fragmentWorker?.terminate();
+        fragmentWorker = null;
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+      }
+    };
 
     // 每帧按各自轨道根数更新位置，形成漂浮效果
     const update = () => {
@@ -126,24 +250,56 @@
     const listener = currentViewer.scene.preRender.addEventListener(update);
     removePreRender = () => currentViewer.scene.preRender.removeEventListener(listener);
 
-    // 首帧真正渲染完成后关闭 loading（此时地球与碎片已绘制）
-    const hideLoading = () => {
-      if (!loading.value) return;
-      loading.value = false;
+    let firstFrameRendered = false;
+    let loadingStarted = false;
+    const startLoadingFragments = () => {
+      if (loadingStarted || !firstFrameRendered || !dataReady.value || !fragmentValues) return;
+      loadingStarted = true;
+      removePostRender?.();
+      removePostRender = null;
       if (fallbackTimer !== null) {
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
-      removePostRender?.();
-      removePostRender = null;
+      batchFrame = window.requestAnimationFrame(addNextBatch);
     };
-    const postListener = currentViewer.scene.postRender.addEventListener(hideLoading);
+    const handleFirstRender = () => {
+      firstFrameRendered = true;
+      startLoadingFragments();
+    };
+    const postListener = currentViewer.scene.postRender.addEventListener(handleFirstRender);
     removePostRender = () => currentViewer.scene.postRender.removeEventListener(postListener);
-    // 兜底：后台标签页可能不触发 postRender，8s 后强制关闭，避免蒙层常驻
-    fallbackTimer = window.setTimeout(hideLoading, 8000);
+    fallbackTimer = window.setTimeout(() => {
+      firstFrameRendered = true;
+      startLoadingFragments();
+    }, 8000);
+
+    fragmentWorker = new FragmentDataWorker();
+    const generationStartedAt = performance.now();
+    fragmentWorker.onmessage = (event: MessageEvent<Float64Array>) => {
+      fragmentValues = event.data;
+      dataReady.value = true;
+      console.info(`[fragment] generated ${FRAGMENT_COUNT.toLocaleString()} records`, {
+        durationMs: Math.round(performance.now() - generationStartedAt),
+      });
+      startLoadingFragments();
+    };
+    fragmentWorker.onerror = (event) => {
+      console.error('[fragment] data worker failed', event.message);
+      loading.value = false;
+      fragmentWorker?.terminate();
+      fragmentWorker = null;
+    };
+    fragmentWorker.postMessage(null);
   });
 
   onUnmounted(() => {
+    fragmentWorker?.terminate();
+    fragmentWorker = null;
+    if (batchFrame !== null) {
+      cancelAnimationFrame(batchFrame);
+      batchFrame = null;
+    }
     removePreRender?.();
     removePreRender = null;
     removePostRender?.();
@@ -154,7 +310,6 @@
     }
     if (viewer.value && collection) {
       viewer.value.scene.primitives.remove(collection);
-      collection.destroy();
       collection = null;
     }
     if (viewer.value) {
@@ -182,20 +337,23 @@
     display: flex;
     position: absolute;
     z-index: 10;
-    flex-direction: column;
+    top: 16px;
+    left: 50%;
     align-items: center;
-    justify-content: center;
-    background: rgb(11 16 32 / 85%);
-    inset: 0;
-    gap: 16px;
+    padding: 10px 14px;
+    transform: translateX(-50%);
+    background: rgb(11 16 32 / 82%);
+    border-radius: 4px;
+    gap: 10px;
     backdrop-filter: blur(2px);
   }
 
   .spinner {
-    width: 48px;
-    height: 48px;
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
     animation: spin 0.9s linear infinite;
-    border: 4px solid rgb(120 160 220 / 25%);
+    border: 2px solid rgb(120 160 220 / 25%);
     border-radius: 50%;
     border-top-color: #60a5fa;
   }

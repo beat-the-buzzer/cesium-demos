@@ -114,6 +114,7 @@
     "vxe-pc-ui": "^4.0.44",
     "vxe-table": "^4.7.40",
     "vxe-table-plugin-export-xlsx": "^4.0.4",
+    "web-vitals": "^6.2.3",
     "xe-utils": "^3.5.28",
     "xlsx": "^0.18.5"
   },
