@@ -135,6 +135,7 @@ const keys: Record<string, boolean> = {};
 
 // 鼠标状态
 let mouseDown = false;
+let activePointerId: number | null = null;
 let lastMouseX = 0;
 let lastMouseY = 0;
 
@@ -176,24 +177,28 @@ function setMode(m: Mode) {
 function spawnAt(lng: number, lat: number, heightAboveEllipsoid = 100) {
   const v = getViewer();
   const carto = Cesium.Cartographic.fromDegrees(lng, lat);
-  // 采样地形高程，失败则用 0（椭球表面）
-  let terrain = 0;
-  const h = v.scene.sampleHeight(carto);
-  if (Cesium.defined(h)) terrain = h;
+  const sampledHeight = v.scene.sampleHeight(carto);
+  const globeHeight = v.scene.globe.getHeight(carto);
+  const terrain = Cesium.defined(sampledHeight)
+    ? sampledHeight
+    : Cesium.defined(globeHeight)
+      ? globeHeight
+      : 0;
+
   const targetHeight = terrain + heightAboveEllipsoid;
 
-  // Cartesian3.fromRadians(longitude, latitude, height?, ellipsoid?, result?)
   Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, targetHeight, Cesium.Ellipsoid.WGS84, currentPos);
   currentAgl = heightAboveEllipsoid;
+  aglHeight.value = heightAboveEllipsoid;
+  cachedTerrain = terrain;
   yaw = 0;
   pitch = -0.2;
 }
 
 /** 采样当前经纬度的地形高程。双通道：sampleHeight → globe.getHeight。 */
-function sampleTerrainNow(): number {
+function sampleTerrainNow(position = currentPos): number {
   const v = getViewer();
-  // Ellipsoid.cartesianToCartographic(cartesian, result?)
-  const carto = v.scene.globe.ellipsoid.cartesianToCartographic(currentPos);
+  const carto = v.scene.globe.ellipsoid.cartesianToCartographic(position);
   const h1 = v.scene.sampleHeight(carto);
   if (Cesium.defined(h1)) { cachedTerrain = h1; return h1; }
   const h2 = v.scene.globe.getHeight(carto);
@@ -203,6 +208,16 @@ function sampleTerrainNow(): number {
 
 // ============ 输入监听 ============
 function onKeyDown(e: KeyboardEvent) {
+  const target = e.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.closest('input, button, textarea, select'))
+  ) {
+    return;
+  }
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) {
+    e.preventDefault();
+  }
   keys[e.key.toLowerCase()] = true;
   if (e.key === 'F1') setMode('fly');
   if (e.key === 'F2') setMode('ground');
@@ -215,17 +230,18 @@ function onKeyDown(e: KeyboardEvent) {
 function onKeyUp(e: KeyboardEvent) {
   keys[e.key.toLowerCase()] = false;
 }
-function onMouseDown(e: MouseEvent) {
+function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return;
   mouseDown = true;
+  activePointerId = e.pointerId;
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
-  // 让 Cesium 不拦截后续的 mousemove
+  getViewer().canvas.setPointerCapture(e.pointerId);
   e.preventDefault();
-  e.stopPropagation();
+  e.stopImmediatePropagation();
 }
-function onMouseMove(e: MouseEvent) {
-  if (!mouseDown) return;
+function onPointerMove(e: PointerEvent) {
+  if (!mouseDown || e.pointerId !== activePointerId) return;
   const dx = e.clientX - lastMouseX;
   const dy = e.clientY - lastMouseY;
   lastMouseX = e.clientX;
@@ -237,9 +253,14 @@ function onMouseMove(e: MouseEvent) {
   pitch -= dy * 0.003 * sensitivity.value;
   pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitch));
 }
-function onMouseUp(e: MouseEvent) {
-  if (e.button !== 0) return;
+function onPointerUp(e: PointerEvent) {
+  if (e.pointerId !== activePointerId) return;
   mouseDown = false;
+  activePointerId = null;
+}
+function onWindowBlur() {
+  mouseDown = false;
+  activePointerId = null;
 }
 function onWheel(e: WheelEvent) {
   const delta = e.deltaY > 0 ? -2 : 2;
@@ -321,7 +342,11 @@ function update(dt: number) {
   const worldForward = new Cesium.Cartesian3(wx, wy, wz);
 
   // right 始终朝东（相机右看 = ENU 的 x 方向）
-  const worldRight = enuX;
+  const worldRight = new Cesium.Cartesian3(
+    enuX.x * cosY - enuY.x * sinY,
+    enuX.y * cosY - enuY.y * sinY,
+    enuX.z * cosY - enuY.z * sinY,
+  );
 
   // ---- 4. WASD 累积位移 ----
   const newPos = new Cesium.Cartesian3();
@@ -332,8 +357,12 @@ function update(dt: number) {
   if (keys['d']) { dx += worldRight.x * step; dy += worldRight.y * step; dz += worldRight.z * step; }
   if (keys['a']) { dx -= worldRight.x * step; dy -= worldRight.y * step; dz -= worldRight.z * step; }
   // 上/下 用世界 up 方向（避免低头时变成"往前爬"）
-  if (keys[' ']) dz += worldUp.z * step * 0.6;
-  if (keys['shift']) dz -= worldUp.z * step * 0.6;
+  let verticalStep = 0;
+  if (keys[' ']) verticalStep += step * 0.6;
+  if (keys['shift']) verticalStep -= step * 0.6;
+  dx += worldUp.x * verticalStep;
+  dy += worldUp.y * verticalStep;
+  dz += worldUp.z * verticalStep;
 
   newPos.x = currentPos.x + dx;
   newPos.y = currentPos.y + dy;
@@ -342,7 +371,7 @@ function update(dt: number) {
   // ---- 5. 贴地模式 ----
   if (mode.value === 'ground') {
     const carto = v.scene.globe.ellipsoid.cartesianToCartographic(newPos);
-    const terrain = sampleTerrainNow();
+    const terrain = sampleTerrainNow(newPos);
     const fixedHeight = terrain + aglHeight.value;
     Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, fixedHeight, Cesium.Ellipsoid.WGS84, newPos);
     currentAgl = aglHeight.value;
@@ -380,68 +409,73 @@ function update(dt: number) {
   status.pitch = Cesium.Math.toDegrees(-pitch);
 }
 
-// ============ 覆盖 Cesium 默认输入 ============
-function setupCesiumInput() {
-  const v = getViewer();
-  // Cesium 内置 WASD/方向键/滚轮/左键拖拽是由 screenSpaceEventHandler 驱动的。
-  // 真正起作用的是 camera 上绑定的 inputState，它在每一帧的 _updateCamera 里消费事件。
-  // 我们的 window 级键盘事件已经能拦截大部分按键，但 Cesium 自己的 mouse 拖拽仍然会起作用。
-  // 更彻底的做法：把 screenSpaceEventHandler 的默认 handler 全部置空。
-  const handler = v.screenSpaceEventHandler;
-  const noop = () => {};
-  // @ts-expect-error 清空 Cesium 默认的相机输入聚合器（私有属性）
-  v.camera._inputState = null;
-  // 把 screenSpaceEventHandler 上所有默认 action 替换为空
-  const allTypes: Cesium.ScreenSpaceEventType[] = [
-    Cesium.ScreenSpaceEventType.LEFT_CLICK,
-    Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK,
-    Cesium.ScreenSpaceEventType.LEFT_DOWN,
-    Cesium.ScreenSpaceEventType.LEFT_UP,
-    Cesium.ScreenSpaceEventType.MOUSE_MOVE,
-    Cesium.ScreenSpaceEventType.RIGHT_CLICK,
-    Cesium.ScreenSpaceEventType.RIGHT_DOWN,
-    Cesium.ScreenSpaceEventType.RIGHT_UP,
-    Cesium.ScreenSpaceEventType.WHEEL,
-    Cesium.ScreenSpaceEventType.PINCH_START,
-    Cesium.ScreenSpaceEventType.PINCH_MOVE,
-    Cesium.ScreenSpaceEventType.PINCH_END,
-  ];
-  allTypes.forEach((t) => handler.setInputAction(noop, t));
-}
-
 // ============ 生命周期 ============
 let stopPreRender: (() => void) | null = null;
 
 onMounted(() => {
   Cesium.Camera.DEFAULT_VIEW_RECTANGLE = Cesium.Rectangle.fromDegrees(75.0, 0.0, 140.0, 60.0);
 
+  const ionAccessToken = import.meta.env.VITE_CESIUM_ION_TOKEN;
+  if (ionAccessToken) Cesium.Ion.defaultAccessToken = ionAccessToken;
+
+  const imageryProvider = Cesium.ArcGisMapServerImageryProvider.fromUrl(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
+  ).catch((error) => {
+    console.error('高清影像加载失败，回退到 Cesium Natural Earth 底图', error);
+    return Cesium.TileMapServiceImageryProvider.fromUrl(
+      Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'),
+    );
+  });
+  const worldTerrain = Cesium.Terrain.fromWorldTerrain();
+  worldTerrain.errorEvent.addEventListener((error) => {
+    console.error('Cesium World Terrain 加载失败，请检查 Cesium ion token', error);
+  });
   const currentViewer = new Cesium.Viewer('cesiumContainer', {
-    // baseLayerPicker: false,
-    // baseLayer: Cesium.ImageryLayer.fromProviderAsync(
-    //   Cesium.TileMapServiceImageryProvider.fromUrl(Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'))
-    // ),
+    baseLayerPicker: false,
+    baseLayer: Cesium.ImageryLayer.fromProviderAsync(imageryProvider),
+    terrain: worldTerrain,
+    animation: false,
+    timeline: false,
+    fullscreenButton: false,
+    homeButton: false,
+    geocoder: false,
+    navigationHelpButton: false,
+    sceneModePicker: false,
   });
 
   viewer.value = currentViewer;
   window.viewer = currentViewer;
-  (currentViewer.cesiumWidget.creditContainer as HTMLElement).style.display = 'none';
   currentViewer.scene.debugShowFramesPerSecond = true;
+  currentViewer.scene.screenSpaceCameraController.enableInputs = false;
+  currentViewer.scene.globe.enableLighting = true;
+  currentViewer.scene.globe.maximumScreenSpaceError = 3;
+  currentViewer.scene.globe.depthTestAgainstTerrain = true;
 
-  spawnAt(116.397, 39.908, 50); // 北京故宫上空 50m
-  setupCesiumInput();
+  const initialPosition = Cesium.Cartesian3.fromDegrees(116.397, 39.908, 50);
+  Cesium.Cartesian3.clone(initialPosition, currentPos);
+  currentViewer.camera.setView({
+    destination: initialPosition,
+    orientation: {
+      heading: 0,
+      pitch: Cesium.Math.toRadians(-35),
+      roll: 0,
+    },
+  });
 
-  // 绑定 window 级事件（capture 阶段优先于 Cesium）
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('mousemove', onMouseMove, true);
-  window.addEventListener('mouseup', onMouseUp, true);
-  currentViewer.canvas.addEventListener('mousedown', onMouseDown, true);
+  window.addEventListener('blur', onWindowBlur);
+  currentViewer.canvas.addEventListener('pointerdown', onPointerDown, true);
+  currentViewer.canvas.addEventListener('pointermove', onPointerMove, true);
+  currentViewer.canvas.addEventListener('pointerup', onPointerUp, true);
+  currentViewer.canvas.addEventListener('pointercancel', onPointerUp, true);
   currentViewer.canvas.addEventListener('wheel', onWheel, { passive: false, capture: true });
 
   // 启动主循环
   lastFrameTs = performance.now();
   fpsSampleAt = lastFrameTs;
   rafId = requestAnimationFrame(tick);
+
 });
 
 onBeforeUnmount(() => {
@@ -450,10 +484,12 @@ onBeforeUnmount(() => {
   stopPreRender = null;
   window.removeEventListener('keydown', onKeyDown);
   window.removeEventListener('keyup', onKeyUp);
-  window.removeEventListener('mousemove', onMouseMove, true);
-  window.removeEventListener('mouseup', onMouseUp, true);
+  window.removeEventListener('blur', onWindowBlur);
   if (viewer.value) {
-    viewer.value.canvas.removeEventListener('mousedown', onMouseDown, true);
+    viewer.value.canvas.removeEventListener('pointerdown', onPointerDown, true);
+    viewer.value.canvas.removeEventListener('pointermove', onPointerMove, true);
+    viewer.value.canvas.removeEventListener('pointerup', onPointerUp, true);
+    viewer.value.canvas.removeEventListener('pointercancel', onPointerUp, true);
     viewer.value.canvas.removeEventListener('wheel', onWheel, true);
     if (!viewer.value.isDestroyed()) viewer.value.destroy();
   }

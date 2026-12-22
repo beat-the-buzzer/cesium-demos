@@ -69,14 +69,16 @@
     { name: '漠河雷达站', longitude: 122.5388, latitude: 52.9722 },
   ];
 
-  onMounted(() => {
+  function registerWebVitals() {
     if (!webVitalsWindow.__fragmentWebVitalsRegistered) {
       onLCP(reportWebVital);
       onINP(reportWebVital);
       onCLS(reportWebVital);
       webVitalsWindow.__fragmentWebVitalsRegistered = true;
     }
+  }
 
+  function createViewer(): Cesium.Viewer {
     const currentViewer = new Cesium.Viewer('cesium-container', {
       baseLayerPicker: false,
       baseLayer: Cesium.ImageryLayer.fromProviderAsync(
@@ -96,37 +98,42 @@
       destination: Cesium.Cartesian3.fromDegrees(105, 20, 22_000_000),
     });
 
+    return currentViewer;
+  }
+
+  function addRadarStations(currentViewer: Cesium.Viewer) {
     const radarColor = new Cesium.Color(1, 0.12, 0.1, 1);
     RADAR_STATIONS.forEach((station) => {
-      const position = Cesium.Cartesian3.fromDegrees(station.longitude, station.latitude);
+      const stationPosition = Cesium.Cartesian3.fromDegrees(station.longitude, station.latitude);
+      const coneCenter = Cesium.Cartesian3.fromDegrees(
+        station.longitude,
+        station.latitude,
+        RADAR_HEIGHT / 2,
+      );
       const orientation = Cesium.Transforms.headingPitchRollQuaternion(
-        position,
+        coneCenter,
         new Cesium.HeadingPitchRoll(0, 0, 0),
       );
 
       currentViewer.entities.add({
         name: `${station.name}空域覆盖`,
-        position,
+        position: coneCenter,
         orientation,
-        ellipsoid: {
-          radii: new Cesium.Cartesian3(RADAR_RANGE, RADAR_RANGE, RADAR_HEIGHT),
-          minimumClock: 0,
-          maximumClock: Cesium.Math.TWO_PI,
-          minimumCone: 0,
-          maximumCone: Cesium.Math.PI_OVER_TWO,
+        cylinder: {
+          length: RADAR_HEIGHT,
+          topRadius: RADAR_RANGE,
+          bottomRadius: 0,
           material: radarColor.withAlpha(0.17),
           outline: true,
           outlineColor: radarColor.withAlpha(0.7),
-          subdivisions: 128,
-          stackPartitions: 48,
-          slicePartitions: 48,
-          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 35_000_000),
+          numberOfVerticalLines: 32,
+          slices: 128,
         },
       });
 
       currentViewer.entities.add({
         name: station.name,
-        position,
+        position: stationPosition,
         point: {
           pixelSize: 10,
           color: radarColor,
@@ -146,7 +153,9 @@
         },
       });
     });
+  }
 
+  function createFragmentTexture(): HTMLCanvasElement {
     // 白色方块纹理：本身纯白，由 billboard 的 color 上色，得到彩色小方块
     const canvas = document.createElement('canvas');
     canvas.width = 4;
@@ -155,6 +164,18 @@
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 4, 4);
 
+    return canvas;
+  }
+
+  interface FragmentRuntime {
+    addNextBatch: () => void;
+    update: () => void;
+  }
+
+  function createFragmentRuntime(
+    currentViewer: Cesium.Viewer,
+    image: HTMLCanvasElement,
+  ): FragmentRuntime {
     collection = currentViewer.scene.primitives.add(new Cesium.BillboardCollection());
 
     const orbits: Orbit[] = [];
@@ -201,7 +222,7 @@
         billboards.push(
           collection!.add({
             position: pos,
-            image: canvas,
+            image,
             width: values[offset + FRAGMENT_FIELDS.width],
             height: values[offset + FRAGMENT_FIELDS.height],
             color: new Cesium.Color(
@@ -231,7 +252,6 @@
       }
     };
 
-    // 每帧按各自轨道根数更新位置，形成漂浮效果
     const update = () => {
       const t = performance.now() / 1000;
       for (let i = 0; i < orbits.length; i++) {
@@ -247,9 +267,10 @@
       }
     };
 
-    const listener = currentViewer.scene.preRender.addEventListener(update);
-    removePreRender = () => currentViewer.scene.preRender.removeEventListener(listener);
+    return { addNextBatch, update };
+  }
 
+  function loadFragmentData(currentViewer: Cesium.Viewer, addNextBatch: () => void) {
     let firstFrameRendered = false;
     let loadingStarted = false;
     const startLoadingFragments = () => {
@@ -263,11 +284,11 @@
       }
       batchFrame = window.requestAnimationFrame(addNextBatch);
     };
-    const handleFirstRender = () => {
+
+    const postListener = currentViewer.scene.postRender.addEventListener(() => {
       firstFrameRendered = true;
       startLoadingFragments();
-    };
-    const postListener = currentViewer.scene.postRender.addEventListener(handleFirstRender);
+    });
     removePostRender = () => currentViewer.scene.postRender.removeEventListener(postListener);
     fallbackTimer = window.setTimeout(() => {
       firstFrameRendered = true;
@@ -291,6 +312,20 @@
       fragmentWorker = null;
     };
     fragmentWorker.postMessage(null);
+  }
+
+  onMounted(() => {
+    registerWebVitals(); // 注册 LCP、INP、CLS 性能指标采集
+
+    const currentViewer = createViewer(); // 创建 Cesium 场景并设置初始视角
+
+    addRadarStations(currentViewer); // 添加四个地面雷达站及其空域圆锥
+
+    const fragmentRuntime = createFragmentRuntime(currentViewer, createFragmentTexture()); // 创建碎片集合及分批渲染逻辑
+    const listener = currentViewer.scene.preRender.addEventListener(fragmentRuntime.update);
+    removePreRender = () => currentViewer.scene.preRender.removeEventListener(listener); // 保存逐帧更新监听器的清理函数
+
+    loadFragmentData(currentViewer, fragmentRuntime.addNextBatch); // 启动 Worker，并在首帧后分批加载碎片
   });
 
   onUnmounted(() => {
