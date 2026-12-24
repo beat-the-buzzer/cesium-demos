@@ -1,1 +1,0 @@
-import{_ as e}from"./entry/index-DHBQ5C_0.js";import{Z as t,_ as o}from"./vue-oxgZ8eSV.js";import"./antd-D6_mcGi0.js";const c={},r={class:"m-10 auth-page"};function a(s,_){return t(),o("div",r,"Super 角色可见")}const m=e(c,[["render",a],["__scopeId","data-v-94f9eb17"]]);export{m as default};
