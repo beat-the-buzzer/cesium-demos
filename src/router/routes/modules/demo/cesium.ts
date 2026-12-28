@@ -156,6 +156,23 @@ const cesium: AppRouteModule = {
             title: '碎片',
           },
         },
+
+         {
+          path: 'fragment',
+          name: 'Fragment',
+          component: () => import('@/views/cesium/app/fragment/fragment.vue'),
+          meta: {
+            title: '碎片',
+          },
+        },
+        {
+          path: 'risk',
+          name: 'Risk',
+          component: () => import('@/views/cesium/app/risk/risk.vue'),
+          meta: {
+            title: '碰撞风险评估',
+          },
+        }
       ],
     },
   ],
